@@ -112,7 +112,7 @@ fight out of range of everyone with OctoBG can't be seen, and healing includes o
 
 **Interact key** - one key that right-clicks the nearest NPC or object within 5 yards: return or grab
 a dropped flag the moment you reach it, click a banner, talk to an NPC. Needs Interact.dll
-([github.com/lookino/Interact](https://github.com/lookino/Interact); pfUI Octo's DLL installer brings it,
+([github.com/lookino/Interact](https://github.com/lookino/Interact); UpsiUI's DLL installer brings it,
 and the options page explains the install).
 
 **Keep target** - re-targets a hunter whose Feign Death dropped your target, a rogue (or druid) the
@@ -130,8 +130,8 @@ as your target (only while you have none), your focus, or both.
 ## Combat text and threat
 
 Scrolling combat text (SCT and SCT - Damage) moved out of OctoBG in 2.2.0: it lives in
-**pfUI Octo** now, where its pages sit with the rest of pfUI's settings. `/sct` and `/obg sct` open
-them when pfUI Octo is installed. OctoBG's own alerts (enemy cooldowns, Kill On Sight, stealth)
+**UpsiUI** (formerly pfUI Octo) now, where its pages sit with the rest of its settings. `/sct` and `/obg sct` open
+them when UpsiUI is installed. OctoBG's own alerts (enemy cooldowns, Kill On Sight, stealth)
 also scroll in that combat text while it is on.
 
 The **threat label** stays in OctoBG (Setup > Threat): your threat by your target's nameplate
@@ -161,7 +161,7 @@ them. `/obg status` shows which ones the game is running.
   (cooldowns need it). The game has to be started through SuperWoW's launcher / hook.
 - nampower: finding enemies, nameplate GUIDs, real health values, spell cooldown lengths
 - UnitXP_SP3: distance and line of sight
-- pfUI (optional): one shared focus, the addon-button arrow on the map, combat text (pfUI Octo)
+- pfUI (optional): one shared focus, the addon-button arrow on the map, combat text (UpsiUI)
 - ClassicAPI (optional): player facing, spell icons, profile straight to the clipboard, tells Feign
   Death from death, and `/reload` picks up new files
 

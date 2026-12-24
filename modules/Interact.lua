@@ -11,7 +11,7 @@
 -- MarcelineVQ/WeirdUtils, public domain, build 5875) adds InteractNearest(1)
 -- for exactly this, so the key calls that and, without it, says what to install.
 -- 29 Oct 2026: WeirdUtils v0.7.1 has no interact module after all; luskanek's Interact.dll (MIT,
--- github.com/lookino/Interact, pfUI Octo's DLL installer brings it) adds the same InteractNearest().
+-- github.com/lookino/Interact, UpsiUI's DLL installer brings it) adds the same InteractNearest().
 
 local B = OctoBG
 local IN = {}
@@ -25,7 +25,7 @@ end
 
 function IN:Use()
   if not self:Available() then
-    UIErrorsFrame:AddMessage("Interact key: install Interact.dll first (pfUI's DLL installer, or OctoBG options - Interact key)", 1, 0.4, 0.2)
+    UIErrorsFrame:AddMessage("Interact key: install Interact.dll first (UpsiUI's DLL installer, or OctoBG options - Interact key)", 1, 0.4, 0.2)
     return false
   end
   local ok, err = pcall(InteractNearest, 1)

@@ -401,7 +401,7 @@ function NB:ShowAlert(kind, name, line, source)
   local spy = B.db.spy
   local st = STYLE[kind]
   if not st then return end
-  -- also as combat text (pfUI Octo's, through SCTLink.lua) when that message type is on there
+  -- also as combat text (UpsiUI's, through SCTLink.lua) when that message type is on there
   if B.SCT and B.SCT.Notify then
     local what = (kind == "stealth" and "Stealth: ") or (kind == "race" and "Race: ")
       or ((kind == "kosaway" or kind == "kosguildaway") and ("Kill On Sight (" .. (source or "?") .. "): ")) or "Kill On Sight: "

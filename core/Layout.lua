@@ -21,7 +21,7 @@ B.Layout = L
 B.DEFAULTS.panels = {}
 
 -- What each panel's switch, opacity and page are. (The combat text areas
--- moved to pfUI Octo with the combat text, 19 Oct 2026: /moveui there.)
+-- moved to UpsiUI with the combat text, 19 Oct 2026: /moveui there.)
 L.INFO = {
   hud = { page = "hud", on = function() return B.db.hud.enabled end,
           set = function(v) B.db.hud.enabled = v B:RefreshActive() end,

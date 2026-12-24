@@ -1,5 +1,5 @@
--- OctoBG :: link to pfUI Octo's combat text
--- Combat text moved out of OctoBG into pfUI Octo on 19 Oct 2026 (the user:
+-- OctoBG :: link to UpsiUI's combat text
+-- Combat text moved out of OctoBG into UpsiUI on 19 Oct 2026 (the user:
 -- "the menu should be in PFUI totally moved over out of OBG"): the engine,
 -- message types and options are pfUI\modules\sct*.lua now, settings copied
 -- once from OctoBGDB.sct (left in the saved file for that). What OctoBG still
@@ -72,11 +72,11 @@ local function OpenPfUI()
     pfUI.gui:Show()
     pfUI.gui.frames["Combat Text"]:Click()
   else
-    B:Print("combat text lives in pfUI Octo now: /pfui - Combat Text (/pfui sct test)")
+    B:Print("combat text lives in UpsiUI now: /pfui - Combat Text (/pfui sct test)")
   end
 end
 
-B:Command("sct", "combat text - moved to pfUI Octo (/pfui, Combat Text)", function(rest)
+B:Command("sct", "combat text - moved to UpsiUI (/pfui, Combat Text)", function(rest)
   rest = string.lower(rest or "")
   if rest ~= "" and SlashCmdList.PFUI then
     SlashCmdList.PFUI("sct " .. rest)
@@ -85,8 +85,8 @@ B:Command("sct", "combat text - moved to pfUI Octo (/pfui, Combat Text)", functi
   end
 end)
 
--- threat label, cap and popups live in pfUI Octo's meters now
-B:Command("threat", "threat - moved to pfUI Octo (/pfthreat, Meters - Threat)", function(rest)
+-- threat label, cap and popups live in UpsiUI's meters now
+B:Command("threat", "threat - moved to UpsiUI (/pfthreat, Meters - Threat)", function(rest)
   rest = rest or ""
   local O = pfUI and pfUI.octoui and pfUI.octoui.Options
   if rest ~= "" and SlashCmdList.PFTHREAT then
@@ -94,7 +94,7 @@ B:Command("threat", "threat - moved to pfUI Octo (/pfthreat, Meters - Threat)", 
   elseif O and O.Open and O.frame then
     O:Open("mtthreat")
   else
-    B:Print("threat lives in pfUI Octo now: /pfthreat, or /pfui - Meters - Threat")
+    B:Print("threat lives in UpsiUI now: /pfthreat, or /pfui - Meters - Threat")
   end
 end)
 

@@ -669,7 +669,7 @@ function CD:Alert(guid, who, spellName, duration)
   local key = (guid or "?") .. spellName
   if lastAlert[key] and now - lastAlert[key] < ALERT_THROTTLE then return end
   lastAlert[key] = now
-  -- also as combat text (pfUI Octo's, through SCTLink.lua) when that message type is on there
+  -- also as combat text (UpsiUI's, through SCTLink.lua) when that message type is on there
   if B.SCT and B.SCT.Notify then
     local cr, cg, cb = 1, 0.82, 0
     if U.IsGuid(guid) and UnitClass(guid) then

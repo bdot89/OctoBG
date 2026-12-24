@@ -233,7 +233,7 @@ O.quickFind:SetText("")
 ok(not O.searching and O.pages[O.current].frame:IsShown(), "emptying the box goes back to the page")
 O:ResetCards()
 ok(next(B.db.optCards) == nil and B.W.IsOpen(c1), "Reset folded cards")
--- threat and combat text pages moved to pfUI Octo
+-- threat and combat text pages moved to UpsiUI
 O:Select("general")
 O:Refresh()
 ok(not O.pages.threat and not O.pages.ctareas, "no threat or combat text pages")
@@ -1062,7 +1062,7 @@ OctoBG_ToggleList()
 NB:MoveBox(true)
 NB:MoveBox(false)
 
--- ---------------------------------------------------------------- combat text: moved to pfUI Octo
+-- ---------------------------------------------------------------- combat text: moved to UpsiUI
 -- (19 Oct 2026, pfUI\modules\sct*.lua; its tests moved too, pfUI\tests\sct.lua).
 -- OctoBG keeps the link: sounds, alerts sent on.
 local ME = "0x0000000000000001"
@@ -1134,7 +1134,7 @@ ok(B.Map:DescribeWSG((tun[1] + tun[3]) / 2, (tun[2] + tun[4]) / 2) == "Alliance 
 B.zone = zoneWas
 B.U.SetLocked(true)
 
--- ---------------------------------------------------------------- threat: moved to pfUI Octo
+-- ---------------------------------------------------------------- threat: moved to UpsiUI
 -- (23 Oct 2026, pfUI\modules\meters-threat.lua; its tests moved too, pfUI\tests\run.lua).
 local sentBefore = table.getn(Mock.sent)
 Mock.Tick(0.6)
@@ -1147,7 +1147,7 @@ ok(not (B.Layout.INFO.threat), "no threat box in Move frames")
 local printedBefore = table.getn(Mock.printed)
 SlashCmdList["OCTOBG"]("threat")
 local said = table.concat(Mock.printed, "\n", printedBefore + 1)
-ok(string.find(said, "pfUI Octo", 1, true), "/obg threat points to pfUI Octo without pfUI")
+ok(string.find(said, "UpsiUI", 1, true), "/obg threat points to UpsiUI without pfUI")
 
 -- ---------------------------------------------------------------- keep target: rogues, Hunter's Mark
 local RT = B.Retarget
@@ -1277,7 +1277,7 @@ B.db.retarget.mark = false
 Mock.Fire("DEBUFF_ADDED_OTHER", ROGUE, 33, 1130)
 ok(not RT.marked[ROGUE], "Hunter's Mark switch off")
 
--- combat text lives in pfUI Octo: OctoBG's alerts go there
+-- combat text lives in UpsiUI: OctoBG's alerts go there
 do
   local forwarded
   pfUI = { sct = { On = function() return true end,
