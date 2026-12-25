@@ -2726,7 +2726,7 @@ do
   local function Click(b) this = b b:GetScript("OnClick")() end
   this = CO.button
   CO.button:GetScript("OnEnter")()
-  ok(CO.hover:IsShown() and CO.hover.lines[1]:GetText() == "Support our projects!" and table.getn(CO.hover.lines) == 8, "mouse-over: the big support panel")
+  ok(CO.hover:IsShown() and CO.hover.lines[1]:GetText() == "Support our projects!" and table.getn(CO.hover.lines) == 10, "mouse-over: the big support panel")
   Click(CO.button)
   ok(not CO.hover:IsShown(), "a click swaps it for the link box")
   ok(CO.box:IsShown() and CO.box.link:GetText() == "https://buymeacoffee.com/bdot89", "a click shows the link")
@@ -2743,6 +2743,29 @@ do
   CopyToClipboard = real
   Click(CO.button)
   ok(not CO.box:IsShown(), "a second click closes it")
+  do -- the active hours in the player's own clock, green while it is that time
+    local was, loc, utc, mon = date, nil, nil, "12"
+    date = function(f) return f == "%H:%M" and loc or f == "!%H:%M" and utc or f == "!%m" and mon or was(f) end
+    local function Is(l, u, m, text, green, what)
+      loc, utc, mon = l, u, m
+      local t, on = CO.Active()
+      ok(string.find(t, text, 1, true) and (on and true or false) == green, what .. ": " .. t)
+    end
+    Is("12:00", "12:00", "12", "all day, most of all 20:00 - 00:00", false, "UK winter noon")
+    Is("21:30", "21:30", "12", "all day, most of all 20:00 - 00:00", true, "UK winter evening")
+    Is("00:00", "00:00", "12", "most of all", false, "midnight is over")
+    Is("21:30", "20:30", "07", "all day, most of all 20:00 - 00:00", true, "UK summer evening")
+    Is("16:00", "21:00", "12", "all day, most of all 15:00 - 19:00", true, "New York")
+    Is("02:00", "20:30", "01", "all day, most of all 01:30 - 05:30", true, "India, half an hour off, next day")
+    date = was
+    ok(CO.Active() == "Active and replying all day", "no readable clock: no times")
+    this = CO.button
+    CO.button:GetScript("OnEnter")()
+    local all = ""
+    for i = 1, table.getn(CO.hover.lines) do all = all .. CO.hover.lines[i]:GetText() .. "|" end
+    ok(string.find(all, "About 530 hours", 1, true) and string.find(all, "Active and replying", 1, true), "the panel says hours and active times")
+    CO.button:GetScript("OnLeave")()
+  end
 end
 
 Mock.Fire("PLAYER_LEAVING_WORLD")
