@@ -20,7 +20,8 @@ local U = B.U
 local TT = { cand = {}, ncand = 0, known = {}, nknown = 0, list = {}, buttons = {}, nextEval = 0, nextPlates = 0 }
 B.Totems = TT
 
-B.DEFAULTS.totems = { enabled = true, range = 30, count = 3, order = "important", action = "auto", spell = "",
+-- (off until you want it, 25 Dec 2026: it targets and attacks)
+B.DEFAULTS.totems = { enabled = false, range = 30, count = 3, order = "important", action = "auto", spell = "",
                       pet = false, back = true, chain = false, sight = false, sound = false, names = true, ignore = {},
                       mine = {}, onlyMine = false }
 

@@ -2447,6 +2447,9 @@ end
 do
   local TT = B.Totems
   local db = B.db.totems
+  ok(B.DEFAULTS.totems.enabled == false, "the totem killer is off until you want it")
+  db.enabled = true
+  TT:Changed()
   local wasTest = B.test
   if wasTest then B.U.SetLocked(true) end
   local casts = {}

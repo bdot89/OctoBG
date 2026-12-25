@@ -53,7 +53,7 @@ lower level", "midfield (west)") and the cooldowns they have used (trinket, Ice 
 "Ice Block 6s" while they are immune. Left-click: target. Right-click: target and cast your flag
 spell (Mind Vision for priests). Ctrl-click: post their health and location to /bg.
 
-**Totem killer** - a button for each enemy totem within the range you pick, most important first; one
+**Totem killer** (off until you switch it on) - a button for each enemy totem within the range you pick, most important first; one
 click (or a key) targets it and attacks your way: melee, wand, Auto Shot, a spell. Your old target comes
 back when it dies.
 
