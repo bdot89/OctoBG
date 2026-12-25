@@ -1337,7 +1337,7 @@ function O:Build()
   -- title row: drag it to move the window
   local bar = CreateFrame("Frame", nil, f)
   bar:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0)
-  bar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -36, 0)
+  bar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -66, 0)
   bar:SetHeight(34)
   bar:EnableMouse(true)
   bar:SetScript("OnMouseDown", function() f:StartMoving() end)
@@ -1352,6 +1352,7 @@ function O:Build()
   close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -8, -6)
   close:SetScript("OnClick", function() f:Hide() end)
   W.Tip(close, "Close", "Escape closes it too.")
+  B.Coffee:Attach(f, close)
 
   self:BuildQuickBar(f)
 

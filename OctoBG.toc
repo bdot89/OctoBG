@@ -39,4 +39,5 @@ modules\BGTidy.lua
 modules\BGScore.lua
 modules\Scoreboard.lua
 modules\Minimap.lua
+modules\Coffee.lua
 modules\Options.lua

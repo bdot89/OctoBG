@@ -40,7 +40,7 @@ SpyPerCharDB = {
 }
 
 local files = Mock.Load(DIR, "OctoBG.toc")
-ok(table.getn(files) == 34, "34 files in the toc (got " .. table.getn(files) .. ")")
+ok(table.getn(files) == 35, "35 files in the toc (got " .. table.getn(files) .. ")")
 local B = OctoBG
 
 Mock.Fire("ADDON_LOADED", "OctoBG")
@@ -1305,6 +1305,29 @@ do
     "probe reports spell events and the GUID form")
   ok(string.find(out, "addon channel", 1, true), "probe reports on the addon channel")
   if B.Sync:Channel() then ok(string.find(out, "works", 1, true), "the echo coming back = channel works") end
+end
+
+-- the coffee button: opens nothing by itself, copies the link or marks it for Ctrl+C
+do
+  local CO, real = B.Coffee, CopyToClipboard
+  B.Options:Open("start")
+  ok(CO.button and CO.button:IsShown() and not CO.box:IsShown(), "coffee button in the title row, its box closed")
+  local function Click(b) this = b b:GetScript("OnClick")() end
+  Click(CO.button)
+  ok(CO.box:IsShown() and CO.box.link:GetText() == "https://buymeacoffee.com/bdot89", "a click shows the link")
+  local got
+  CopyToClipboard = function(t) got = t return string.len(t) end
+  Click(CO.box.copy)
+  ok(got == CO.LINK and string.find(CO.box.said:GetText(), "Copied", 1, true), "Copy link puts it on the clipboard")
+  CopyToClipboard = nil
+  Click(CO.box.copy)
+  ok(string.find(CO.box.said:GetText(), "Ctrl+C", 1, true), "without ClassicAPI it says Ctrl+C")
+  CopyToClipboard = function() error("broken") end
+  Click(CO.box.copy)
+  ok(string.find(CO.box.said:GetText(), "Ctrl+C", 1, true), "a failing copy says Ctrl+C too")
+  CopyToClipboard = real
+  Click(CO.button)
+  ok(not CO.box:IsShown(), "a second click closes it")
 end
 
 Mock.Fire("PLAYER_LEAVING_WORLD")
