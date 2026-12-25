@@ -287,7 +287,7 @@ function CD:HandleResets(guid, spellID)
   local list = D.SPELL_RESETS[spellID]
   if not list or not self.cache[guid] then return end
   for i = 1, table.getn(list) do
-    local name = SpellInfo and SpellInfo(list[i])
+    local name = U.SpellInfo(list[i])
     if name then self.cache[guid][name] = nil end
   end
 end
@@ -441,6 +441,7 @@ end
 
 -- (name, duration, texture, category) for a spell id: items first, then the
 -- server's cooldown (nampower), the curated list, durations harvested earlier.
+local BASE_MIN = 10000   -- ms
 function CD:Resolve(spellID, faction)
   local item = D.ITEMS_SPELLS[spellID]
   if item then
@@ -450,8 +451,7 @@ function CD:Resolve(spellID, faction)
     end
     return name, item.duration, item.texture, nil
   end
-  if not SpellInfo then return nil end
-  local name, _, texture = SpellInfo(spellID)
+  local name, _, texture = U.SpellInfo(spellID)
   if not name then return nil end
   local duration, cat = 0, nil
   if GetSpellIdCooldown then
@@ -478,6 +478,13 @@ function CD:Resolve(spellID, faction)
       duration = learned.duration
       texture = texture or learned.texture
     end
+  end
+  -- nampower knows a length only once YOU cast the spell; ClassicAPI reads this
+  -- server's own for any spell (before talents). Last, so the lists above keep
+  -- their say, and only from BASE_MIN up: short ones nobody listed are noise.
+  if duration <= 0 and B.env.classicapi and GetSpellBaseCooldown then
+    local ok, ms = pcall(GetSpellBaseCooldown, spellID)
+    if ok and type(ms) == "number" and ms >= BASE_MIN then duration = ms / 1000 end
   end
   if not texture and C_Spell and C_Spell.GetSpellTexture then   -- ClassicAPI
     local ok, t = pcall(C_Spell.GetSpellTexture, spellID)

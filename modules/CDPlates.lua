@@ -270,6 +270,28 @@ local function UpdatePlate(plate, testing)
   Paint(NP.containers[a] or Container(a), n)
 end
 
+-- The frame to hang something on over the nameplate of this GUID (pfUI's own plate if there
+-- is one), nil while it shows none. Plates are reused for other units: ask again every time.
+function NP:PlateOf(guid)
+  if not guid or not B.env.nampower then return nil end
+  IndexNew()
+  for i = 1, self.n do
+    local plate = self.candidates[i]
+    if plate:IsVisible() then
+      local ok, g = pcall(plate.GetName, plate, 1)
+      if ok and g == guid then return Anchor(plate) end
+    end
+  end
+  return nil
+end
+
+-- How far above the plate the cooldown icons reach right now.
+function NP:TopOf(anchor)
+  local c, db = self.containers[anchor], B.db.cd
+  if not c or not c:IsShown() or db.nameplateAnchor ~= "TOP" then return 0 end
+  return db.nameplateYOffset + c:GetHeight()
+end
+
 function NP:HideAll()
   for _, c in pairs(self.containers) do
     if not c.preview then c:Hide() end

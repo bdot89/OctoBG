@@ -194,6 +194,7 @@ function I:Guard()
         what = coming .. (coming == 1 and " enemy" or " enemies") .. " running to " .. base.name .. "!"
       end
       U.Alert(what, 1, 0.25, 0.2, true)
+      B.Speech:Say("inc", c .. " incoming, " .. base.name)
       -- the automatic caller calls INC: only for enemies running in
       if B.db.inc.autoPost and coming > 0 and c >= 2 and now - lastAuto > 20 then
         lastAuto = now

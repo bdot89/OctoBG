@@ -451,6 +451,7 @@ function NB:Alert(name, source)
       if sound then Play("detected-kosaway") end
     else
       self:ShowAlert("kos", name, P:ReasonText(name))
+      B.Speech:Say("kos", "Kill on sight, " .. name)
       if sound then Play("detected-kos") end
     end
     return
@@ -475,10 +476,44 @@ function NB:Alert(name, source)
 end
 
 -- One stealth alert for battlegrounds and the open world. Returns true when shown.
-function NB:StealthAlert(u, kind, dist)
+-- The box and sound follow the Stealth page, the voice the Voice page.
+function NB:StealthAlert(u, kind, dist, guid)
+  if not self:StealthWanted(u, dist) then return false end
+  if B.db.stealth.alert then
+    local line = (kind or "Stealth") .. (dist and ("  " .. math.floor(dist) .. " yd") or "")
+    self:ShowAlert("stealth", u.name, line)
+    if self:SoundOn() then Play("detected-stealth") end
+  end
+  local x, y = U.Position(guid)
+  if not x then x, y = u.x, u.y end
+  B.Speech:Stealth(u, kind, x, y)
+  u.nearAt = GetTime()
+  return true
+end
+
+-- A stealthed enemy you can see (Tracker's scan): said again when they are close.
+local CLOSE, AGAIN = 20, 7
+function NB:StealthClose(u, dist)
+  local now = GetTime()
+  if not dist or dist > CLOSE or now - (u.nearAt or 0) < AGAIN or not self:StealthWanted(u, dist) then return end
+  u.nearAt = now
+  B.Speech:Close(u, u.x, u.y)
+end
+
+-- A teammate's OctoBG saw one go into stealth near you.
+function NB:StealthTeam(u, x, y)
+  local px, py = B.Map:PlayerWorld()
+  local now = GetTime()
+  if not u or not px or not x or now - (u.nearAt or 0) < 10 then return end
+  local d = B.Map.Dist(px, py, x, y)
+  if d > 60 or not self:StealthWanted(u, d) then return end
+  u.nearAt = now
+  B.Speech:TeamStealth(u, x, y)
+end
+
+function NB:StealthWanted(u, dist)
   if not u or not u.name or u.fake then return false end
   local db = B.db
-  if not db.stealth.alert then return false end
   if self.standDown then return false end
   local P = B.People
   if P:IsIgnored(u.name) or P:IsFriend(u.name) then return false end
@@ -486,9 +521,6 @@ function NB:StealthAlert(u, kind, dist)
   if B.zone == nil and not ((db.spy.Enabled and self.enabledInZone) or self:StealthOnly()) then return false end
   local range = db.stealth.range or 0
   if range > 0 and (not dist or dist > range) then return false end
-  local line = (kind or "Stealth") .. (dist and ("  " .. math.floor(dist) .. " yd") or "")
-  self:ShowAlert("stealth", u.name, line)
-  if self:SoundOn() then Play("detected-stealth") end
   return true
 end
 

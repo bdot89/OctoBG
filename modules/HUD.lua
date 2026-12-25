@@ -183,14 +183,15 @@ function H:DrawEnemies(f, now, px, py, facing, rotate, scale)
           local ts = edge and 10 or 16
           -- running: an arrowhead pointing where they run (relative to the
           -- way you face when the HUD turns with you)
-          if db.heading and not edge and B.Tracker.Moving(u, now) then
-            b.tri:SetTexture(U.MEDIA .. "dart")
-            U.Rotate(b.tri, rotate and (u.head - facing) or u.head)
-            ts = 18
+          local turn, moving
+          if not edge then turn, moving = B.Tracker.Turn(u, now, db) end
+          b.tri:SetTexture(U.MEDIA .. (moving and "dart" or "tri"))
+          if turn then
+            U.Rotate(b.tri, rotate and (turn - facing) or turn)
           else
-            b.tri:SetTexture(U.MEDIA .. "tri")
             b.tri:SetTexCoord(0, 1, 0, 1)
           end
+          if moving then ts = 18 end
           b.tri:SetWidth(ts)
           b.tri:SetHeight(ts)
           b.tri:SetVertexColor(r, g, bl, a)

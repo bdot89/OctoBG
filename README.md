@@ -48,6 +48,10 @@ lower level", "midfield (west)") and the cooldowns they have used (trinket, Ice 
 "Ice Block 6s" while they are immune. Left-click: target. Right-click: target and cast your flag
 spell (Mind Vision for priests). Ctrl-click: post their health and location to /bg.
 
+**Totem killer** - a button for each enemy totem within the range you pick, most important first; one
+click (or a key) targets it and attacks your way: melee, wand, Auto Shot, a spell. Your old target comes
+back when it dies.
+
 **Timers** - the next resurrection wave (known from the game's clock, no graveyard in sight needed), a big "Resurrection in N" while dead, Arathi Basin
 bases (60 s), Alterac Valley towers and graveyards (5 min), the battle start countdown and who
 reaches 2000 first in Arathi Basin.
@@ -157,13 +161,33 @@ commands (`/obg status`, `/obg debug`, `/obg errors` instead).
 These are game add-ons (DLLs loaded with the game), not addon folders: an OctoBG zip can't bring
 them. `/obg status` shows which ones the game is running.
 
-- **SuperWoW** (needed): enemy positions on the map and HUD, GUIDs, spell names, cast events
+- **SuperWoW** (or a current ClassicAPI together with nampower): enemy positions on the map and HUD, GUIDs, spell names, cast events
   (cooldowns need it). The game has to be started through SuperWoW's launcher / hook.
 - nampower: finding enemies, nameplate GUIDs, real health values, spell cooldown lengths
 - UnitXP_SP3: distance and line of sight
+- DucielPerf (optional): circles on the ground under the flag carriers you can see and around dropped
+  flags in Warsong Gulch (options: Flag carriers; `/obg circles` shows samples around you, or under your target). Without it the
+  carriers get a flag over their nameplate (needs nampower and nameplates on; `/obg circles head`)
 - pfUI (optional): one shared focus, the addon-button arrow on the map, combat text (UpsiUI)
 - ClassicAPI (optional): player facing, spell icons, profile straight to the clipboard, tells Feign
   Death from death, and `/reload` picks up new files
+
+## Warnings, voice and the 3D battlefield
+
+- **Cast at you** - an enemy player's cast at you shows its icon, its time and an arrow on the side it comes from
+  (`/obg danger` shows samples).
+- **Danger on the ground** - circles under enemy traps and ground spells in battlegrounds (needs DucielPerf).
+- **Spoken alerts** - a Windows voice says what happens; only you hear it (needs ClassicAPI; `/obg say`): flags, an enemy starting to cap a
+  base, bases attacked and lost, stealthed enemies and which side of you they are on, spells cast at you. The Voice page has
+  its own choices for each battleground and the open world.
+- **Enemies on the minimap** - class-coloured arrows on the game's own minimap.
+- **3D battlefield** - a trial: `/obg 3d` opens the real ground with the players you can see (needs ClassicAPI).
+  Click a player, or target them anywhere (raid frames, enemy list), and the camera follows them; right-click to come back to yourself, "Full" for the whole screen, "Fly" for free flight.
+  The list in its corner shows who is where: every place with your side against theirs, and every player on a fixed row.
+  "Watch" lets the camera pick by itself: rogues coming out of stealth, whoever caps a flag, incoming calls, your base in
+  trouble, flag carriers, fights, healers, low health, Kill On Sight, or an auto director over all of them (`/obg watch`).
+- **Match replay** - battlegrounds are recorded while you play; "Replay" in the 3D window or `/obg replay` plays them
+  back with casts, flags and score, a timeline to drag, jumps to flags and deaths, a foldable name list to go from player to player, and 0.5x to 4x speed. The newest 3 are kept.
 
 ## Commands
 

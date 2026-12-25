@@ -55,25 +55,64 @@ end
 
 -- ---------------------------------------------------------------- DLL wrappers
 
--- Yards between the player and a unit/GUID (UnitXP_SP3), or nil.
+-- A DLL asked about a unit that is gone can crash the game where pcall can't
+-- catch it (UpsiUI's finding, 1 Nov 2026): only units that are there are asked about.
+local function There(u)
+  if not B.env.safe or not u then return false end
+  if string.sub(u, 1, 2) == "0x" then return U.GuidExists(u) end
+  return UnitExists(u) and true or false
+end
+
+-- Yards between the player and a unit/GUID (UnitXP_SP3, else ClassicAPI), or nil.
 function U.Distance(u)
-  if not B.env.unitxp or not B.env.safe or not u then return nil end
-  local ok, d = pcall(UnitXP, "distanceBetween", "player", u)
-  if ok and type(d) == "number" then return d end
+  if not (B.env.unitxp or B.env.classicapi) or not There(u) then return nil end
+  if B.env.unitxp then
+    local ok, d = pcall(UnitXP, "distanceBetween", "player", u)
+    if ok and type(d) == "number" then return d end
+  end
+  if B.env.classicapi and UnitDistanceSquared then
+    local ok, sq, known = pcall(UnitDistanceSquared, u)
+    -- 0 = "not known" for a raid member out of view
+    if ok and known and type(sq) == "number" and (sq > 0 or UnitIsUnit(u, "player")) then return math.sqrt(sq) end
+  end
   return nil
 end
 
--- Line of sight from the player to a unit/GUID (UnitXP_SP3), or nil.
+-- Which way a unit looks (ClassicAPI): radians from north towards west, the
+-- convention of Map:Facing and the tracker's headings, or nil.
+function U.UnitFacing(u)
+  if not B.env.classicapi or not UnitFacing or not There(u) then return nil end
+  local ok, f = pcall(UnitFacing, u)
+  if ok and type(f) == "number" then return f end
+  return nil
+end
+
+-- name, rank, icon of any spell id: SuperWoW's SpellInfo, else ClassicAPI's GetSpellInfo.
+function U.SpellInfo(id)
+  if not id then return nil end
+  local fn = SpellInfo or (B.env.classicapi and GetSpellInfo)
+  if not fn then return nil end
+  local ok, name, rank, icon = pcall(fn, id)
+  if ok and name then return name, rank, icon end
+  return nil
+end
+
+-- Line of sight from the player to a unit/GUID (UnitXP_SP3, else ClassicAPI), or nil.
 function U.InSight(u)
-  if not B.env.unitxp or not B.env.safe or not u then return nil end
-  local ok, v = pcall(UnitXP, "inSight", "player", u)
+  if not (B.env.unitxp or B.env.classicapi) or not There(u) then return nil end
+  local ok, v
+  if B.env.unitxp then
+    ok, v = pcall(UnitXP, "inSight", "player", u)
+  elseif UnitInLineOfSight then
+    ok, v = pcall(UnitInLineOfSight, u)
+  end
   if not ok then return nil end
   if type(v) == "boolean" then return v end
   if type(v) == "number" then return v ~= 0 end
   return nil
 end
 
--- World position x (north), y (west), z of a unit/GUID (SuperWoW), or nil.
+-- World position x (north), y (west), z of a unit/GUID (SuperWoW / ClassicAPI), or nil.
 -- Map.lua learns once whether this build hands the axes back swapped.
 function U.Position(u)
   if not B.env.position or not B.env.safe or not u then return nil end
@@ -94,10 +133,10 @@ function U.RawPosition(u)
   return nil
 end
 
--- Target a unit by GUID (SuperWoW) and fall back to the exact name.
+-- Target a unit by GUID (any DLL that takes GUIDs as units) and fall back to the exact name.
 function U.TargetGuidOrName(guid, name)
-  if guid and B.env.superwow and U.GuidExists(guid) then
-    TargetUnit(guid)
+  if guid and (B.env.superwow or B.env.classicapi or B.env.nampower) and U.GuidExists(guid) then
+    pcall(TargetUnit, guid)
     if not name or UnitName("target") == name then return true end
   end
   if name then

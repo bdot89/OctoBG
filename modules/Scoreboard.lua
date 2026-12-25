@@ -199,9 +199,9 @@ BS.kind = {}
 function BS:Kind(spell)
   local k = self.kind[spell]
   if k ~= nil then return k end
-  local ok, name = pcall(SpellInfo or function() end, spell)
+  local name = U.SpellInfo(spell)
   local D = B.CDData
-  if ok and name and INTERRUPTS[name] then k = "int"
+  if name and INTERRUPTS[name] then k = "int"
   elseif D and D.DR_SPELLS and D.DR_SPELLS[spell] then k = "cc"
   else k = false end
   self.kind[spell] = k
@@ -244,8 +244,7 @@ end
 local function SpellName(id)
   if id == 0 then return "Melee" end
   if id == -1 then return "Thorns" end
-  local ok, name = pcall(SpellInfo or function() end, id)
-  return ok and name or nil
+  return (U.SpellInfo(id))
 end
 
 -- The three biggest of a spell table, largest first.
@@ -350,6 +349,7 @@ local cvarDone
 B:On("PLAYER_ENTERING_WORLD", function()
   if cvarDone or not GetNampowerVersion then return end
   cvarDone = true
+  if B:NampowerAtLeast(4, 5) then return end   -- registering the event is enough there
   local ok, v = pcall(GetCVar, "NP_EnableSpellHealEvents")
   if ok and v ~= nil and v ~= "1" then pcall(SetCVar, "NP_EnableSpellHealEvents", "1") end
 end)

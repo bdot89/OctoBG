@@ -40,7 +40,7 @@ SpyPerCharDB = {
 }
 
 local files = Mock.Load(DIR, "OctoBG.toc")
-ok(table.getn(files) == 35, "35 files in the toc (got " .. table.getn(files) .. ")")
+ok(table.getn(files) == 44, "44 files in the toc (got " .. table.getn(files) .. ")")
 local B = OctoBG
 
 Mock.Fire("ADDON_LOADED", "OctoBG")
@@ -77,7 +77,14 @@ NB:ZoneCheck()
 ok(NB.enabledInZone, "Duskwood (contested) enables detection")
 ok(B.active, "world detection makes OctoBG active")
 ok(B.Tracker and B.db.spy.Enabled, "detection on")
-ok(Mock.cvars.NP_EnableSpellGoEvents == "1" and Mock.cvars.NP_EnableAuraCastEvents == "1", "nampower events switched on")
+ok(Mock.cvars.NP_EnableSpellGoEvents == "0", "nampower 5: its event CVars do nothing any more and are left alone")
+do
+  local now = GetNampowerVersion
+  GetNampowerVersion = function() return 4, 4, 0 end
+  B.Tracker.EventCVars()
+  GetNampowerVersion = now
+end
+ok(Mock.cvars.NP_EnableSpellGoEvents == "1" and Mock.cvars.NP_EnableAuraCastEvents == "1", "nampower before 4.5: events switched on")
 
 -- an enemy shows up
 Mock.sounds = {}
@@ -193,7 +200,7 @@ O:Open("detect")
 ok(O.current == "world", "detect opens Detection")
 -- folding cards: shut, open, remembered, reset
 local mp = O:Page("map")
-ok(table.getn(mp.cards) == 5, "enemy map page has five cards")
+ok(table.getn(mp.cards) == 6, "enemy map page has six cards")
 O:Select("map")
 Mock.Tick(0.1)
 local c1 = mp.cards[1]
@@ -549,6 +556,1135 @@ do
   B.env.position = hadPos
   B.TacMap:Update()
   ok(not string.find(B.TacMap.count.text or "", "SuperWoW", 1, true), "with SuperWoW: the normal count")
+end
+
+-- the DLLs of Dec 2026: nampower 5, ClassicAPI standing in, UnitXP told from the game's own
+do
+  local U, e = B.U, B.env
+  ok(B:NampowerAtLeast(4, 5) and B:NampowerAtLeast(5, 0) and not B:NampowerAtLeast(5, 1), "nampower's version is read")
+  ok(e.ver and e.ver.nampower == "5.0.2" and string.find(B.Options:StatusLine(), "5.0.2", 1, true), "and shown in /obg status")
+  local FOE = "0x00000000000000D1"
+  Mock.Enemy(FOE, "Looker", "MAGE", 30, 40)
+  -- everything replaced here is put back below
+  local G = {}
+  for _, k in ipairs({ "UnitXP", "SpellInfo", "SUPERWOW_VERSION", "CLASSIC_API_VERSION", "UnitDistanceSquared", "UnitFacing",
+                       "UnitInLineOfSight", "GetSpellInfo", "GetSpellBaseCooldown", "GetPlayerFacing", "SetAutoloot", "GetSpellIdCooldown" }) do
+    G[k] = rawget(_G, k)
+  end
+  local envWas = {}
+  for k, v in pairs(e) do envWas[k] = v end
+  local signWas = B.db.facingSign
+
+  -- the game's own UnitXP answers anything with your experience: not the DLL
+  UnitXP = function() return 48200 end
+  SpellInfo, SUPERWOW_VERSION, SetAutoloot = nil, nil, nil
+  CLASSIC_API_VERSION = 12502
+  UnitDistanceSquared = function(u) if u == FOE then return 2500, true end return 0, false end
+  UnitFacing = function(u) if u == FOE then return 1.5 end end
+  UnitInLineOfSight = function(u) return false end
+  GetSpellInfo = function(id) return "Spell" .. id, "", "Interface\\Icons\\Other" end
+  GetSpellBaseCooldown = function(id) if id == 990001 then return 45000 elseif id == 990002 then return 6000 end return 0 end
+  GetSpellIdCooldown = nil
+  GetPlayerFacing = function() return 0.7 end
+  B.DetectClient()
+  ok(e.unitxp == false, "the game's own UnitXP is not taken for UnitXP_SP3")
+  ok(e.superwow == false and e.classicapi and e.position, "no SuperWoW: ClassicAPI gives the positions")
+  ok(e.ver.classicapi == "1.25.2", "ClassicAPI's version (" .. tostring(e.ver.classicapi) .. ")")
+  ok(U.Distance(FOE) == 50, "distance from ClassicAPI (" .. tostring(U.Distance(FOE)) .. ")")
+  ok(U.InSight(FOE) == false, "line of sight from ClassicAPI")
+  ok(U.Distance("0x00000000000000D9") == nil, "a unit that is gone is never asked about")
+  local n, _, tex = U.SpellInfo(133)
+  ok(n == "Spell133" and tex == "Interface\\Icons\\Other", "spell names from ClassicAPI")
+  local _, dur = B.CD:Resolve(990001)
+  ok(dur == 45, "an unlisted spell gets the server's own cooldown (" .. tostring(dur) .. ")")
+  _, dur = B.CD:Resolve(990002)
+  ok(dur == 0, "short unlisted ones stay out")
+  B.db.facingSign = -1
+  ok(B.Map:Facing() == 0.7, "ClassicAPI's facing needs no learned sign")
+  B.db.facingSign = signWas
+
+  -- where a standing enemy looks: only when switched on, running wins
+  local u = { face = 1.5, head = 0.2, headAt = GetTime() }
+  local turn, moving = B.Tracker.Turn(u, GetTime(), { heading = true, looking = true })
+  ok(turn == 0.2 and moving, "running: points where they run")
+  u.headAt = GetTime() - 5
+  turn, moving = B.Tracker.Turn(u, GetTime(), { heading = true, looking = true })
+  ok(turn == 1.5 and not moving, "standing: points where they look")
+  ok(B.Tracker.Turn(u, GetTime(), { heading = true, looking = false }) == nil, "switched off: a plain triangle")
+
+  -- nampower's events stand in for SuperWoW's UNIT_CASTEVENT, each cast once
+  local seen = {}
+  B:On("UNIT_CASTEVENT", function(ev, caster, target, kind, spell, ms)
+    if seen and caster == FOE then table.insert(seen, kind .. ":" .. spell .. ":" .. tostring(target) .. ":" .. tostring(ms)) end
+  end)
+  local ZERO = "0x0000000000000000"
+  Mock.Fire("SPELL_START_OTHER", 0, 133, FOE, ZERO, 0, 3000, 0)
+  ok(B.Casts.db[FOE] and B.Casts.db[FOE].dur == 3 and B.Casts.db[FOE].spell == "Spell133", "a cast bar without SuperWoW")
+  Mock.Fire("SPELL_GO_OTHER", 0, 133, FOE, ZERO, 0, 1, 0)
+  ok(not B.Casts.db[FOE], "and it ends")
+  Mock.Fire("SPELL_START_OTHER", 0, 10, FOE, ZERO, 0, 0, 8000)
+  Mock.Fire("SPELL_GO_OTHER", 0, 10, FOE, ZERO, 0, 1, 0)
+  ok(B.Casts.db[FOE] and B.Casts.db[FOE].channel, "a channel goes on after its SPELL_GO")
+  Mock.Fire("SPELL_FAILED_OTHER", FOE, 10)
+  ok(not B.Casts.db[FOE], "until it is broken")
+  ok(table.concat(seen, " ") == "START:133:nil:3000 CAST:133:nil:0 CHANNEL:10:nil:8000 FAIL:10:nil:0",
+    "each cast passed on once (" .. table.concat(seen, " ") .. ")")
+  seen = nil
+
+  for k, _ in pairs({ UnitXP = 1, SpellInfo = 1, SUPERWOW_VERSION = 1, CLASSIC_API_VERSION = 1, UnitDistanceSquared = 1, UnitFacing = 1,
+                      UnitInLineOfSight = 1, GetSpellInfo = 1, GetSpellBaseCooldown = 1, GetPlayerFacing = 1, SetAutoloot = 1, GetSpellIdCooldown = 1 }) do
+    rawset(_G, k, G[k])
+  end
+  for k in pairs(e) do e[k] = nil end
+  for k, v in pairs(envWas) do e[k] = v end
+  Mock.units[FOE] = nil
+  B.Tracker.units[FOE] = nil
+end
+
+-- circles on the ground: a stand-in DucielPerf that keeps what is drawn
+do
+  local G, F2 = B.Ground, B.Flags
+  ok(not G:Available(), "no DucielPerf: nothing to draw with")
+  G:Tick()
+  ok(G:Test() == false, "and the test says so instead of failing")
+  local live, nid, objects, refuse = {}, 0, {}, false
+  local function Count() local n = 0 for _ in pairs(live) do n = n + 1 end return n end
+  local function New(e) if refuse then return nil end nid = nid + 1 live[nid] = e return nid end
+  DP_AttachGroundShape = function(s, unit) return New({ s = s, unit = unit }) end
+  DP_SpawnGroundShape = function(s, x, y, z) return New({ s = s, x = x, y = y }) end
+  DP_RemoveModel = function(id) live[id] = nil end
+  DP_ScanGameObjects = function(o, range, filter)
+    local n = 0
+    for _, v in ipairs(objects) do if filter[v.entry] then n = n + 1 o[n] = v end end
+    return n
+  end
+  local zoneWas, carWas, safeWas = B.zone, F2.carriers, B.env.safe
+  B.zone, B.env.safe = "WSG", true
+  local EFC, FC = "0x00000000000000D2", "0x00000000000000D3"
+  Mock.Enemy(EFC, "Theirs", "DRUID", 20, 0)
+  Mock.Enemy(FC, "Ours", "WARRIOR", 5, 0)
+  F2.carriers = { [B.faction] = { name = "Theirs", guid = EFC, enemy = true, since = GetTime(), flag = B.faction }, [B.enemy] = { name = "Ours", guid = FC, since = GetTime(), flag = B.enemy } }
+  G:Clear()
+  G:Tick()
+  ok(Count() == 1, "one new circle per tick, not both at once")
+  G:Tick()
+  ok(Count() == 2 and live[G.on.enemy.id].unit == EFC and live[G.on.friend.id].unit == FC, "a circle under each carrier")
+  ok(live[G.on.enemy.id].s.r == 1 and live[G.on.friend.id].s.g == 1, "red for theirs, green for ours")
+  local id = G.on.enemy.id
+  G:Tick()
+  ok(G.on.enemy.id == id and nid == 2, "kept, not drawn again each tick")
+  -- the enemy carrier drops the flag: his circle goes, the flag on the ground gets one
+  F2.carriers[B.faction].dropped = true
+  objects = { { guid = "o1", entry = 179785, x = 1, y = 2, z = 3 }, { guid = "o2", entry = 179830, x = 9, y = 9, z = 9 } }
+  G:Tick()
+  ok(not G.on.enemy and G.flags.o1 and not G.flags.o2 and Count() == 2, "dropped: circle at the flag, none at the flag on its stand")
+  objects = {}
+  G:Tick()
+  ok(not next(G.flags) and Count() == 1, "picked up or returned: that circle goes")
+  -- out of sight, refused, switched off, yourself
+  Mock.units[FC] = nil
+  G:Tick()
+  ok(not G.on.friend and Count() == 0, "a carrier out of sight has none")
+  refuse = true
+  F2.carriers[B.faction].dropped = nil
+  G:Tick()
+  refuse = false
+  G:Tick()
+  ok(Count() == 0, "refused by the DLL: not asked again at once")
+  G.tries = {}
+  G:Tick()
+  ok(Count() == 1, "but a little later")
+  B.db.ground.enemy = false
+  G:Tick()
+  ok(Count() == 0, "switched off: gone")
+  B.db.ground.enemy = true
+  F2.carriers[B.faction].guid = B.U.GuidOf("player")
+  G:Tick()
+  ok(Count() == 0, "never under yourself")
+  F2.carriers[B.faction].guid = EFC
+  G:Tick()
+  B.zone = "AB"
+  G:Tick()
+  ok(Count() == 0, "only in Warsong Gulch")
+  local tgt = Mock.target
+  Mock.target = nil
+  ok(G:Test() and Count() == 3, "the test draws all three")
+  Mock.target = tgt
+  Mock.Tick(7)
+  ok(Count() == 0, "and takes them away")
+  -- a bot of the test realm (ids from 0x70000000 up) as the target
+  local BOT = "0x0000000070000007"
+  Mock.Enemy(BOT, "Botling", "MAGE", 10, 0)
+  local targetWas = Mock.target
+  Mock.target = BOT
+  ok(G:Test() and Count() == 1, "with a target: one circle, under them")
+  local _, shown = next(live)
+  ok(shown and shown.unit == BOT, "a bot's id is taken (" .. tostring(shown and shown.unit) .. ")")
+  Mock.target = targetWas
+  G:EndTest()
+  F2.carriers[B.faction].guid = BOT
+  B.zone, G.tries = "WSG", {}
+  G:Tick()
+  ok(G.on.enemy and G.on.enemy.guid == BOT, "a bot carrying the flag gets its circle")
+  G:Clear()
+  Mock.units[BOT] = nil
+  B.Tracker.units[BOT] = nil
+  -- the flag over the head: only without DucielPerf, on whoever's nameplate it is
+  local H = G.heads
+  Mock.Enemy(EFC, "Theirs", "DRUID", 20, 0)
+  Mock.Enemy(BOT, "Botling", "MAGE", 10, 0)
+  local plate, other = Mock.Plate(EFC), Mock.Plate(BOT)
+  F2.carriers = { [B.faction] = { name = "Theirs", guid = EFC, enemy = true, since = GetTime(), flag = B.faction } }
+  G:HeadTick()
+  ok(not (H.enemy and H.enemy:IsShown()), "with DucielPerf: no flag over the head")
+  Mock.target = BOT
+  ok(G:TestHead() and H.test:IsShown() and H.test.anchor == other, "but its test shows one over the target")
+  DP_AttachGroundShape, DP_SpawnGroundShape, DP_RemoveModel, DP_ScanGameObjects = nil, nil, nil, nil
+  G:Clear()
+  ok(not H.test:IsShown(), "cleared with the rest")
+  G:HeadTick()
+  ok(H.enemy and H.enemy:IsShown() and H.enemy.anchor == plate, "without it: a flag on the carrier's plate")
+  plate.plateGuid, other.plateGuid = BOT, EFC
+  G:HeadTick()
+  ok(H.enemy.anchor == other, "the plate now belongs to somebody else: the flag moves with the carrier")
+  F2.carriers[B.faction].dropped = true
+  G:HeadTick()
+  ok(not H.enemy:IsShown(), "dropped: gone")
+  F2.carriers[B.faction].dropped = nil
+  B.db.ground.head = false
+  G:HeadTick()
+  ok(not H.enemy:IsShown(), "switched off: none")
+  B.db.ground.head = true
+  G:HeadTick()
+  B.zone = "AB"
+  G:HeadTick()
+  ok(not H.enemy:IsShown(), "only in Warsong Gulch")
+  other:Hide()
+  plate:Hide()
+  plate.plateGuid, other.plateGuid = nil, nil
+  Mock.units[BOT] = nil
+  B.Tracker.units[BOT] = nil
+  Mock.target = targetWas
+  B.zone, F2.carriers, B.env.safe = zoneWas, carWas, safeWas
+  Mock.units[EFC] = nil
+  B.Tracker.units[EFC], B.Tracker.units[FC] = nil, nil
+end
+
+-- casts at you, traps and ground spells, voice, minimap, 3D battlefield
+do
+  local D, SP2, G = B.Danger, B.Speech, B.Ground
+  local zoneWas, safeWas, spellWas, activeWas = B.zone, B.env.safe, B.U.SpellInfo, B.env.classicapi
+  local ME, FOE = B.U.GuidOf("player"), "0x00000000000000E7"
+  B.env.safe = true
+  local NAMES = { [118] = "Polymorph", [116] = "Frostbolt", [1499] = "Freezing Trap", [10] = "Blizzard", [1543] = "Flare" }
+  B.U.SpellInfo = function(id) return NAMES[id] or "Other", nil, "icon" end
+  Mock.Enemy(FOE, "Castor", "MAGE", 0, 20)
+
+  -- voice
+  local spoken, stops = {}, 0
+  SP2.found = nil
+  local vcWas, ttsWas = C_VoiceChat, C_TTSSettings
+  C_VoiceChat, C_TTSSettings = nil, nil
+  ok(not SP2:Say(nil, "x") and SP2:Test() == false, "no speech engine: silent, and the test says so")
+  C_VoiceChat = { GetTtsVoices = function() return { { voiceID = 0, name = "A" }, { voiceID = 1, name = "B" } } end,
+    SpeakText = function(v, t) table.insert(spoken, t) end, StopSpeakingText = function() stops = stops + 1 end }
+  SP2.found = nil
+  B.zone = "WSG"
+  Mock.Fire("CHAT_MSG_BG_SYSTEM_HORDE", "The " .. B.faction .. " flag was picked up by Castor!")
+  ok(spoken[1] == "Enemy has our flag", "spoken: our flag picked up (" .. tostring(spoken[1]) .. ")")
+  Mock.Fire("CHAT_MSG_BG_SYSTEM_HORDE", "Castor captured the " .. B.faction .. " flag!")
+  ok(spoken[2] == "They scored", "spoken: captured")
+  ok(not SP2:Say("score", "They scored"), "the same words not twice in a row")
+  for i = 1, 10 do SP2:Say(nil, "a long line of words number " .. i) end
+  ok(table.getn(spoken) < 8, "a backlog is dropped, not talked through (" .. table.getn(spoken) .. ")")
+  local before = table.getn(spoken)
+  ok(SP2:Say("cc", "Fear", true) and stops == 1 and table.getn(spoken) == before + 1, "urgent words cut in")
+  B.db.speech.enabled = false
+  ok(not SP2:Say(nil, "off"), "switched off: silent")
+  B.db.speech.enabled = true
+  SP2:NextVoice()
+  ok(B.db.speech.voice == 1, "next voice")
+  B.db.speech.voice = nil
+
+  -- a choice for each place
+  B.db.speech.say.WSG.cc = false
+  ok(not SP2:Say("cc", "Sheep one", true), "switched off for Warsong: silent there")
+  B.zone = "AB"
+  ok(SP2:Say("cc", "Sheep two", true), "still on in Arathi")
+  ok(not SP2:Say("flagup", "x", true), "a call the place doesn't have: silent")
+  SP2:CopyFrom("WSG")
+  ok(B.db.speech.say.AB.cc == false and B.db.speech.say.AB.flagup == nil, "copied to the others, only what they have")
+  SP2:SetAll("WSG", true)
+  SP2:CopyFrom("WSG")
+  ok(B.db.speech.say.WORLD.cc and B.db.speech.say.AB.cc, "all on again")
+  for _, v in ipairs(SP2.CALLS) do ok(v[2] and v[3] and next(v[4]), "call complete: " .. v[1]) end
+
+  local function Last() return spoken[table.getn(spoken)] end
+  -- start, near victory
+  Mock.Fire("CHAT_MSG_BG_SYSTEM_NEUTRAL", "The Battle for Arathi Basin begins in 30 seconds. Prepare yourselves!")
+  ok(Last() == "30 seconds", "start: 30 seconds")
+  Mock.Fire("CHAT_MSG_BG_SYSTEM_NEUTRAL", "The " .. B.enemy .. " has gathered 1800 resources, and is near victory!")
+  ok(Last() == "They are near victory", "near victory (" .. tostring(Last()) .. ")")
+  -- capping
+  local nlWas, spWas = B.Map.NearestLandmark, B.Danger.Hostile
+  B.Map.NearestLandmark = function(self, x, y) return { name = "Stables" }, 5 end
+  B.Danger.Hostile = function() return true end
+  B.active = true
+  Mock.Fire("UNIT_CASTEVENT", FOE, nil, "START", 21651, 10000)
+  ok(Last() == "Mage capping, Stables", "capping (" .. tostring(Last()) .. ")")
+  local n = table.getn(spoken)
+  Mock.Fire("UNIT_CASTEVENT", FOE, nil, "START", 21651, 10000)
+  ok(table.getn(spoken) == n, "the same base not twice at once")
+  B.Map.NearestLandmark = function() return { name = "Farm" }, 200 end
+  Mock.Fire("UNIT_CASTEVENT", FOE, nil, "START", 21651, 10000)
+  B.zone = "WSG"
+  B.Map.NearestLandmark = function() return { name = "Farm" }, 5 end
+  Mock.Fire("UNIT_CASTEVENT", FOE, nil, "START", 21651, 10000)
+  B.Danger.Hostile = function() return false end
+  B.zone = "AB"
+  Mock.Fire("UNIT_CASTEVENT", FOE, nil, "START", 21651, 10000)
+  ok(table.getn(spoken) == n, "far from a base, no bases here, or one of ours: nothing")
+  B.Map.NearestLandmark, B.Danger.Hostile = nlWas, spWas
+  -- stealthed enemies
+  local pwWas, mfWas = B.Map.PlayerWorld, B.Map.Facing
+  B.Map.PlayerWorld = function() return 0, 0 end
+  B.Map.Facing = function() return 0 end
+  ok(SP2:Side(20, 0) == ", ahead" and SP2:Side(-20, 0) == ", behind you" and SP2:Side(0, 20) == ", on your left"
+    and SP2:Side(0, -20) == ", on your right" and SP2:Side(nil) == "", "sides, facing north")
+  local rogue = { name = "Sneak", class = "ROGUE", x = -10, y = 0 }
+  Mock.now = Mock.now + 20
+  B.db.stealth.alert = false
+  ok(NB:StealthAlert(rogue, "Stealth", 10) and Last() == "Rogue stealthed, behind you", "a rogue stealths (" .. tostring(Last()) .. ")")
+  B.db.stealth.alert = true
+  n = table.getn(spoken)
+  NB:StealthClose(rogue, 10)
+  ok(table.getn(spoken) == n, "not again at once")
+  Mock.now = Mock.now + 8
+  rogue.x, rogue.y = 0, 10
+  NB:StealthClose(rogue, 30)
+  ok(table.getn(spoken) == n, "30 yards: not close")
+  NB:StealthClose(rogue, 10)
+  ok(Last() == "Rogue close, on your left", "close (" .. tostring(Last()) .. ")")
+  Mock.now = Mock.now + 20
+  NB:StealthTeam(rogue, 200, 0)
+  ok(Last() == "Rogue close, on your left", "a teammate's far away: nothing")
+  NB:StealthTeam(rogue, 30, 0)
+  ok(Last() == "Stealthed rogue near you, ahead", "a teammate's near me (" .. tostring(Last()) .. ")")
+  B.Map.PlayerWorld, B.Map.Facing = pwWas, mfWas
+  B.zone = "WSG"
+
+  -- casts at you
+  D:Clear()
+  Mock.Fire("UNIT_CASTEVENT", FOE, "0x00000000000000AA", "START", 118, 1500)
+  ok(not D.casts[FOE], "a cast at somebody else: nothing")
+  Mock.Fire("UNIT_CASTEVENT", FOE, ME, "START", 118, 1500)
+  ok(D.casts[FOE] and D.casts[FOE].cc and D.frame:IsShown(), "Polymorph at me: shown, as crowd control")
+  ok(D:Redraw() == 1 and D.frame.slots[1]:IsShown(), "one icon")
+  local a = D:Angle(FOE, { x = 100, y = 0 }, 0, 0, 0)
+  ok(a and math.abs(a) < 0.01, "north of me while I face north: straight ahead")
+  a = D:Angle(FOE, { x = 0, y = 100 }, 0, 0, 0)
+  ok(a and math.abs(a - 1.5708) < 0.01, "west of me: to the left")
+  Mock.Fire("UNIT_CASTEVENT", FOE, ME, "CAST", 118, 0)
+  ok(not D.casts[FOE] and D:Redraw() == 0 and not D.frame:IsShown(), "done: gone")
+  B.db.danger.ccOnly = true
+  Mock.Fire("UNIT_CASTEVENT", FOE, ME, "START", 116, 2500)
+  ok(not D.casts[FOE], "only crowd control: no Frostbolt")
+  B.db.danger.ccOnly = false
+  Mock.Fire("UNIT_CASTEVENT", FOE, ME, "START", 116, 2500)
+  Mock.Fire("UNIT_CASTEVENT", FOE, nil, "FAIL", 116, 0)
+  ok(not D.casts[FOE], "interrupted: gone")
+  D:Test()
+  ok(D:Redraw() == 4, "four samples")
+  local above = 0
+  for i = 1, 4 do if D.frame.slots[i].above then above = above + 1 end end
+  ok(above == 1, "only the one from behind has its name above the icon (" .. above .. ")")
+  D:Clear()
+
+  -- traps and ground spells
+  local live, nid, objs, areas = {}, 0, {}, {}
+  DP_AttachGroundShape = function() end
+  DP_SpawnGroundShape = function(s, x, y) nid = nid + 1 live[nid] = s return nid end
+  DP_RemoveModel = function(id) live[id] = nil end
+  DP_ScanGameObjects = function(o) for i, v in ipairs(objs) do o[i] = v end return table.getn(objs) end
+  DP_ScanAreaEffects = function(o) for i, v in ipairs(areas) do o[i] = v end return table.getn(areas) end
+  local function Count() local n = 0 for _ in pairs(live) do n = n + 1 end return n end
+  local tx, ty = Mock.px + 0, Mock.py + 20
+  B.active = true
+  Mock.Fire("UNIT_CASTEVENT", FOE, nil, "CAST", 1499, 0)
+  objs = { { guid = "t1", entry = 2561, x = tx, y = ty, z = 0 } }
+  D:ScanGround()
+  ok(Count() == 1 and live[nid].g == 0.1, "trap laid by an enemy: a red circle")
+  objs = { objs[1], { guid = "t2", entry = 164639, x = tx + 50, y = ty, z = 0 } }
+  D:ScanGround()
+  ok(Count() == 2 and live[nid].g == 0.55, "nobody seen laying it: orange")
+  D.laid[1] = { x = tx - 40, y = ty, at = GetTime(), hostile = false }
+  objs = { { guid = "t3", entry = 2561, x = tx - 40, y = ty, z = 0 } }
+  D:ScanGround()
+  ok(Count() == 0, "a teammate's trap: none, and the old ones are gone")
+  objs = {}
+  areas = { { guid = "a1", caster = FOE, spellId = 10, x = 1, y = 1, z = 0, radius = 8 },
+            { guid = "a2", caster = FOE, spellId = 1543, x = 2, y = 2, z = 0, radius = 10 } }
+  D:ScanGround()
+  D:ScanGround()
+  ok(Count() == 1 and live[nid].radius == 8, "Blizzard gets a circle of its size, Flare none")
+  D:Clear()
+  ok(Count() == 0, "cleared")
+  -- while recording: far ones are known too, but only near ones get a warning circle
+  local asked
+  local scanWas = DP_ScanAreaEffects
+  DP_ScanAreaEffects = function(o, r) asked = r return scanWas(o) end
+  local recWas = B.Replay.rec
+  B.Replay.rec = { players = {}, tracks = {}, events = {}, flags = {}, scores = {}, areas = {} }
+  areas = { { guid = "a3", caster = FOE, spellId = 10, x = Mock.px + 100, y = Mock.py, z = 0, radius = 8 } }
+  D:ScanGround()
+  ok(asked == 150 and D.areas.a3 and Count() == 0, "a far Blizzard: recorded, no circle")
+  areas[1].x = Mock.px + 30
+  D:ScanGround()
+  ok(Count() == 1, "near: a circle")
+  B.Replay.rec = recWas
+  D:Clear()
+  DP_AttachGroundShape, DP_SpawnGroundShape, DP_RemoveModel, DP_ScanGameObjects, DP_ScanAreaEffects = nil, nil, nil, nil, nil
+
+  -- the game's minimap
+  local MF, T = B.MiniFoes, B.Tracker
+  local unitsWas, plWas = T.units, B.Map.PlayerWorld
+  B.Map.PlayerWorld = function() return 1000, 1000 end
+  Minimap:SetWidth(140)
+  local cmWas = C_Minimap
+  C_Minimap = { GetViewRadius = function() return 100 end }
+  T.units = { x1 = { x = 1050, y = 1000, posAt = GetTime(), class = "MAGE" }, x2 = { x = 1500, y = 1000, posAt = GetTime(), class = "ROGUE" },
+              x3 = { x = 1010, y = 1000, posAt = GetTime() - 60, class = "ROGUE" } }
+  ok(MF:Draw() == 1, "minimap: the near one; not the far one, not the old one")
+  ok(MF.dots[1]:GetWidth() == 20, "minimap markers are 20 px")
+  B.db.mini.edge = true
+  ok(MF:Draw() == 2, "far ones on the rim when asked")
+  B.db.mini.edge = false
+  B.db.mini.enabled = false
+  ok(MF:Draw() == 0 and not MF.dots[1]:IsShown(), "switched off")
+  B.db.mini.enabled = true
+  T.units, B.Map.PlayerWorld, C_Minimap = unitsWas, plWas, cmWas
+
+  -- the 3D battlefield: a stand-in scene that counts
+  local S3, frameWas, visWas = B.Scene3D, CreateFrame, UnitIsVisible
+  local ground, models = nil, 0
+  UnitIsVisible = function(u) return UnitExists(u) end
+  B.env.classicapi = true
+  CreateFrame = function(kind, a1, a2, a3)
+    if kind ~= "ModelScene" then return frameWas(kind, a1, a2, a3) end
+    local f = frameWas("Frame", a1, a2, a3)
+    f.SetWorldTerrain = function(self, id) ground = id return true end
+    f.ClearWorldTerrain = function() ground = nil end
+    f.SetCameraFarClip = function() end
+    f.SetCameraPosition = function(self, x, y, z) f.cam = { x, y, z } end
+    f.SetCameraOrientationByYawPitchRoll = function() end
+    f.Project3DPointTo2D = function() return 100, 80, 0.5 end
+    f.GetActorAtCursor = function() return S3.actors[FOE] and S3.actors[FOE].a end
+    f.TraceSegment = function(self, x, y, z, x2, y2, z2, cam) if not cam then return x, y, 7, 0, 0, 1, 0.5 end end
+    f.CreateActor = function()
+      local m = {}
+      for _, k in ipairs({ "SetScale", "Show", "Hide", "SetYaw", "ClearNameText", "ClearSelectionCircle", "ClearGroundReticle", "SetMoving", "StopSpellVisual" }) do m[k] = function() end end
+      m.SetModelByUnit = function(self, u) self.unit = u models = models + 1 return true end
+      m.ClearModel = function(self) if self.unit then models = models - 1 self.unit = nil end end
+      m.SetPosition = function(self, x, y, z) self.x = x end
+      m.GetItemTransmogInfoList = function() return { { appearanceID = 0 }, { appearanceID = 123, illusionID = 7 } } end
+      m.SetModelByCharacterAppearance = function(self, l) self.body, self.items = l, {} return true end
+      m.SetItemTransmogInfo = function(self, info, slot) self.items[slot] = info.appearanceID end
+      m.PlaySpellVisual = function(self, id, t, ms) self.cast, self.at, self.ms = id, t, ms return 1 end
+      m.PlaySwing = function(self, t, r, c) self.swing, self.crit = r, c end
+      m.SetModelByGameObjectDisplayID = function(self, id) self.go = id return true end
+      m.SetModelBySpellArea = function(self, id, r) self.area = id return true end
+      m.SetGroundReticle = function(self, r, valid) self.ring, self.valid = r, valid end
+      m.SetAnimation = function(self, n) self.anim = n end
+      m.SetNameText = function(self, t) self.text = t end
+      m.SetSelectionCircle = function(self, r, g, b) self.r = r end
+      return m
+    end
+    return f
+  end
+  B.zone = "WSG"
+  ok(S3:Open() and ground == 489, "3D: Warsong Gulch's ground (" .. tostring(ground) .. ")")
+  unitsWas = T.units
+  T.units = { [FOE] = { name = "Castor", class = "MAGE", visible = true } }
+  S3:Tick()
+  ok(models == 1, "one new model per tick")
+  S3:Tick()
+  ok(models == 2 and S3.actors[FOE] and S3.actors[FOE].side == "enemy", "you and the enemy")
+  S3:Frame()
+  local e = Mock.units[FOE]
+  ok(math.abs(S3.actors[FOE].a.x * B.db.scene.size - (Mock.px + e.x)) < 0.01, "stands where the enemy is, whatever the size")
+  local flagsWas = B.Flags.carriers
+  B.Flags.carriers = { [B.faction] = { name = "Castor", guid = FOE, enemy = true, since = GetTime() } }
+  S3:Tick()
+  S3.dist = 200
+  S3.scene:SetWidth(400)
+  S3.scene:SetHeight(300)
+  S3:Frame()
+  local lab = S3.actors[FOE].label
+  ok(lab and lab.text:IsShown() and lab.text:GetText() == "Castor" and lab.icon:IsShown(), "a readable name, and the flag over the carrier")
+  local tgtWas = Mock.target
+  ok(S3:Click() == FOE and Mock.target == FOE, "click a player: targeted")
+  ok(S3.watch == FOE and S3.dist < 30, "and followed, from close by (" .. S3.dist .. ")")
+  -- they look the other way: the camera swings round behind them
+  local faceWas = B.U.UnitFacing
+  B.U.UnitFacing = function() return 2 end
+  S3.yaw = 6
+  for i = 1, 60 do Mock.Tick(0.1) S3:Frame() end
+  ok(math.abs(math.cos(S3.yaw) - math.cos(2)) < 0.02 and math.abs(math.sin(S3.yaw) - math.sin(2)) < 0.02, "turns behind them")
+  S3.yaw, S3.dragAt = 0, GetTime()
+  S3:Frame()
+  ok(S3.yaw == 0, "but not right after you turned the view")
+  B.U.UnitFacing = faceWas
+  -- a wall half way: the camera stays in front of it
+  S3.scene.TraceSegment = function() return 1, 1, 1, 0, 0, 1, 0.5 end
+  S3:Frame()
+  local cdx, cdy, cdz = S3.camX - S3.fx, S3.camY - S3.fy, S3.camZ - S3.fz - 2
+  ok(math.sqrt(cdx * cdx + cdy * cdy + cdz * cdz) < S3.dist * 0.5, "never behind a wall")
+  -- no ground under the camera: loaded again, said so, and quiet once it is back
+  B.db.scene.bare = nil
+  S3.scene.TraceSegment = function() return nil end
+  local sets = 0
+  S3.scene.SetWorldTerrain = function(self, id) ground = id sets = sets + 1 return true end
+  Mock.now = Mock.now + 1 S3:Tick()
+  ok(sets == 0, "no ground: a moment's patience")
+  Mock.now = Mock.now + 1.2 S3:Tick()
+  ok(sets == 1 and ground == 489 and S3.frame.note:IsShown(), "then the ground is loaded again")
+  Mock.now = Mock.now + 1 S3:Tick()
+  ok(sets == 1, "not again at once")
+  Mock.now = Mock.now + 1.2 S3:Tick()
+  ok(sets == 2 and S3.short == 150, "second try with a shorter view")
+  S3.scene.TraceSegment = function() return 1, 1, 1, 0, 0, 1, 0.5 end
+  Mock.now = Mock.now + 1 S3:Tick()
+  ok(not S3.frame.note:IsShown() and not S3.bareAt and table.getn(B.db.scene.bare) == 3, "back: the note goes, and it is written down")
+  -- the live list by place
+  do
+    local FL, dWas = B.Field, B.Map.Describe
+    ok(FL.frame and FL.frame:IsShown(), "live list shown")
+    B.Map.Describe = function(self, x) return x and (x > Mock.px + 500 and "Horde half (west)" or "Alliance base - roof") or nil end
+    ok(FL.Place(Mock.px, 0) == "Alliance base" and FL.Place(Mock.px + 900, 0) == "Horde half" and FL.Place(nil) == "Elsewhere", "places without levels and sides")
+    local uw = T.units
+    local now = GetTime()
+    T.units = { [FOE] = { name = "Castor", class = "MAGE", visible = true, x = Mock.px, y = 0, posAt = now, hp = 30, hpmax = 100 },
+      far = { name = "Farfoe", class = "ROGUE", x = Mock.px + 900, y = 0, posAt = now - 8 },
+      old = { name = "Oldfoe", class = "ROGUE", x = Mock.px, y = 0, posAt = now - 60 },
+      dead = { name = "Deadfoe", class = "ROGUE", x = Mock.px, y = 0, posAt = now, dead = true, visible = true } }
+    FL:Reset()
+    local zw = B.zone
+    B.zone = "TG"              -- no places that are always there
+    S3.over:SetHeight(300)
+    B.db.scene.group = true
+    Mock.now = Mock.now + 5
+    for _, u in pairs(T.units) do if u.posAt > now - 30 then u.posAt = u.posAt + 5 end end
+    S3.over:SetHeight(300)
+    FL:Look(GetTime())
+    FL:Show()
+    ok(FL.them == 2 and FL.us == 1, "counts the living, not the long gone (" .. FL.us .. " v " .. FL.them .. ")")
+    ok(FL.lines[1].key == "Alliance base" and FL.lines[1].us == 1 and FL.lines[1].them == 1, "grouped: the place, then who is there")
+    ok(FL.lines[2].side == "me" and FL.lines[3].name == "Castor" and FL.lines[4].dead, "you, then the enemies by name")
+    ok(FL.lines[5].key == "Horde half" and FL.lines[6].ago == 8, "last seen 8 s ago (" .. tostring(FL.lines[6] and FL.lines[6].ago) .. ")")
+    ok(FL.frame.rows[6]:IsShown() and not FL.frame.rows[7], "six lines")
+    FL:Click(FL.lines[1])
+    ok(FL.lines[2].key == "Horde half", "a place folds")
+    FL:Click(FL.lines[1])
+    B.db.scene.list = false
+    FL:Show()
+    ok(not FL.frame.rows[1]:IsShown(), "and the whole list")
+    B.db.scene.list = true
+    -- grouped: moves come together, and wait while the mouse is over the list
+    local function Go(sec)
+      Mock.now = Mock.now + sec
+      for _, u in pairs(T.units) do if u.visible then u.posAt = GetTime() end end
+      FL:Look(GetTime()) FL:Show()
+    end
+    local function Under(name)
+      local key
+      for i = 1, table.getn(FL.lines) do
+        if FL.lines[i].key then key = FL.lines[i].key elseif FL.lines[i].name == name then return key, i end
+      end
+    end
+    T.units[FOE].x = Mock.px + 900
+    Mock.over = FL.frame
+    Go(1) Go(3) Go(3)
+    ok(Under("Castor") == "Alliance base", "grouped: nothing moves under the mouse")
+    Mock.over = nil
+    Go(3)
+    ok(Under("Castor") == "Horde half", "then it does")
+    -- every name on its own row: running, dying and vanishing move nobody
+    B.db.scene.group = false
+    FL:Reset()
+    B.zone = "WSG"
+    T.units = {}
+    for i = 1, 6 do T.units["e" .. i] = { name = "Foe" .. (7 - i), class = "MAGE", visible = true, x = Mock.px, y = 0, posAt = GetTime() } end
+    Go(1)
+    ok(FL.lines[1].key == "Alliance flag room" and FL.lines[7].key == "Horde flag room" and FL.lines[8].side == "me" and FL.lines[9].name == "Foe1", "places, you, enemies")
+    local spot, moved = {}, 0
+    for i = 1, table.getn(FL.lines) do spot[i] = FL.lines[i].guid or FL.lines[i].key end
+    for step = 1, 200 do
+      local u = T.units["e" .. (math.mod(step, 6) + 1)]
+      if u then
+        u.x = Mock.px + math.mod(step * 7, 2) * 900
+        u.dead = math.mod(step, 5) == 0 or nil
+        u.visible = math.mod(step, 7) ~= 0
+      end
+      if step == 100 then T.units.e3 = nil end
+      if step == 150 then T.units.late = { name = "Aaa", class = "ROGUE", visible = true, x = Mock.px, y = 0, posAt = GetTime() } end
+      Go(0.5)
+      for i = 1, table.getn(spot) do if (FL.lines[i].guid or FL.lines[i].key) ~= spot[i] then moved = moved + 1 end end
+    end
+    ok(moved == 0, "200 looks, nobody moved a row (" .. moved .. ")")
+    ok(FL.lines[table.getn(FL.lines)].name == "Aaa", "a new enemy goes to the bottom")
+    local sum = 0
+    for i = 1, 7 do sum = sum + FL.lines[i].them end
+    ok(sum == FL.them, "the places add up (" .. sum .. " / " .. FL.them .. ")")
+    -- on a border: a place counts after two seconds
+    local a = T.units.late
+    a.x = Mock.px + 900 Go(0.5) a.x = Mock.px Go(0.5) a.x = Mock.px + 900 Go(0.5) Go(1)
+    ok(FL.lines[table.getn(FL.lines)].at == "Alliance base", "to and fro on a border changes nothing")
+    Go(1) Go(0.5)
+    ok(FL.lines[table.getn(FL.lines)].at == "Horde half", "two seconds there: they are there")
+    a.dead = true a.x = Mock.px Go(3) Go(3)
+    ok(FL.lines[table.getn(FL.lines)].at == "Horde half", "the dead stay where they fell")
+    FL:Click(FL.lines[5])
+    ok(FL.mark == "Horde half" and table.getn(FL.lines) == 7 + 1 + 7, "a click on a place lights it up, no row goes")
+    FL:Click(FL.lines[5])
+    T.units.late = nil
+    Go(301)
+    ok(FL.lines[table.getn(FL.lines)].name ~= "Aaa", "gone for five minutes: the row goes")
+    B.Map.Describe = function() return "heal buff (Horde side)" end
+    ok(FL.Place(1, 1) == "Horde half", "a buff belongs to its half")
+    B.Map.Describe = function() return "at Alliance speed buff" end
+    ok(FL.Place(1, 1) == "Alliance base", "and to its base")
+    FL:Regroup()
+    B.zone = zw
+    FL:Reset()
+    T.units, B.Map.Describe = uw, dWas
+  end
+  S3.scene.TraceSegment = function(self, x, y, z, x2, y2, z2, cam) if not cam then return x, y, 7, 0, 0, 1, 0.5 end end
+  -- watch modes
+  do
+    local V = B.Watch
+    local uw, stw, frw, bw, zw, hw = T.units, T.stealth, B.Flags.carriers, B.Incoming.bases, B.zone, B.Danger.Hostile
+    local iw, cw = B.IsBG, B.Incoming.Counts
+    B.Danger.Hostile = function() return true end
+    B.IsBG = function() return true end
+    local coming, there = {}, {}
+    B.Incoming.Counts = function(self, b) return there[b.name] or 0, coming[b.name] or 0 end
+    B.Flags.carriers = {}
+    T.stealth = {}
+    local function Go(s) for i = 1, math.floor(s / 0.3) do Mock.now = Mock.now + 0.3 S3:Tick() end S3:Title() end
+    local rog = { name = "Castor", class = "ROGUE", visible = true, x = Mock.px + 30, y = Mock.py, z = 0, dist = 30, posAt = GetTime(), hp = 90, hpmax = 100 }
+    T.units = { [FOE] = rog }
+    B.zone = "AB"
+    B.Incoming.bases = { { name = "Stables", short = "ST", x = Mock.px + 200, y = Mock.py }, { name = "Farm", short = "FM", x = Mock.px - 200, y = Mock.py } }
+    S3:Watch(nil)
+    Go(1)
+    ok(not S3.watch, "off: stays with you")
+    -- rogue
+    ok(V:Set("rogue") and not V:Set("nonsense"), "a mode is picked, an unknown one isn't")
+    rog.class = "DRUID"
+    Go(1)
+    ok(not S3.watch and S3.title == "Rogue watch: waiting", "nobody out of stealth: waiting (" .. tostring(S3.title) .. ")")
+    T:Unstealthed(FOE, 1784)
+    ok(rog.outAt, "coming out of stealth is noted")
+    Go(1)
+    ok(S3.watch == FOE and S3.title == "Rogue watch: Castor, out of stealth", "straight to them (" .. tostring(S3.title) .. ")")
+    rog.visible, rog.outAt = false, nil
+    T.stealth = { [FOE] = { name = "Castor", class = "DRUID", kind = "Prowl", x = Mock.px + 40, y = Mock.py, at = GetTime() + 2, lastSeen = GetTime() + 2 } }
+    Go(2)
+    ok(not S3.watch and S3.spot and S3.spot.x == Mock.px + 40 and S3.title == "Rogue watch: Castor last seen here", "stealthed again: the spot (" .. tostring(S3.title) .. ")")
+    S3:Frame() Mock.now = Mock.now + 1 S3:Frame() S3:Frame()
+    ok(S3.spot.z == 7 and math.abs(S3.fx - Mock.px - 40) < 0.01, "its height is found, the camera is there")
+    T.stealth = {}
+    Go(5)
+    ok(not S3.spot and not S3.watch and S3.dist > 100, "nothing any more: back to you, with your overview (" .. S3.dist .. ")")
+    -- cap
+    V:Set("cap")
+    rog.visible = true
+    Mock.Fire("UNIT_CASTEVENT", FOE, nil, "START", 21651, 10000)
+    Go(1)
+    ok(S3.watch == FOE and string.find(S3.title, "Capping watch: Castor, capping", 1, true), "to the capper (" .. tostring(S3.title) .. ")")
+    Mock.Fire("UNIT_CASTEVENT", FOE, nil, "FAIL", 21651, 0)
+    Go(5)
+    ok(not S3.watch and not V.caps[FOE], "stopped: back")
+    -- calls
+    ok(V.Call("3 INC STABLES").name == "Stables" and V.Call("inc fm!!").name == "Farm" and V.Call("4 st").name == "Stables" and V.Call("HELP farm").name == "Farm", "calls are understood")
+    ok(not V.Call("Stables SAFE") and not V.Call("since the farm is ours") and not V.Call("inc") and not V.Call("nice farm") and not V.Call(nil), "other talk isn't")
+    V:Set("inc")
+    rog.visible = false
+    Mock.Fire("CHAT_MSG_BATTLEGROUND", "2 INC FARM", "Mate")
+    Go(1)
+    ok(S3.spot and S3.spot.x == Mock.px - 200 and S3.title == "Incoming watch: called at Farm", "to the called base (" .. tostring(S3.title) .. ")")
+    rog.visible, rog.x = true, Mock.px - 170
+    Go(1)
+    ok(S3.watch == FOE, "an enemy shows up there: on them")
+    Mock.Fire("CHAT_MSG_BATTLEGROUND", "3 inc st", "Mate")
+    Go(1)
+    ok(S3.watch == FOE, "a newer call: not at once")
+    Go(28)
+    ok(not S3.watch and not S3.spot and not next(V.calls), "old calls go")
+    coming.Stables = 3
+    Go(1)
+    ok(S3.spot and S3.title == "Incoming watch: 3 running to Stables", "enemies running there (" .. tostring(S3.title) .. ")")
+    coming.Stables = nil
+    -- defence
+    V:Set("guard")
+    local nw = B.Timers.obj.nodes
+    B.Timers.obj.nodes = { Farm = { owner = B.faction }, Stables = { owner = B.enemy } }
+    there.Farm, there.Stables = 2, 5
+    Go(1)
+    ok(string.find(S3.title, "2 on Farm", 1, true), "defence: only ours (" .. tostring(S3.title) .. ")")
+    there.Farm, there.Stables = nil, nil
+    B.Timers.obj.nodes = nw
+    -- healer, low, kos
+    V:Set("healer")
+    NAMES[2050] = "Lesser Heal"
+    Mock.Fire("UNIT_CASTEVENT", FOE, nil, "START", 2050, 1500)
+    Go(1)
+    ok(S3.watch == FOE and S3.title == "Healer watch: Castor, healing", "healer (" .. tostring(S3.title) .. ")")
+    V:Set("low")
+    ok(not S3.watch or true, "low set")
+    rog.hp, rog.posAt = 20, GetTime() + 1
+    Go(1.5)
+    ok(S3.watch == FOE and S3.title == "Low health watch: Castor, 20% health", "low health (" .. tostring(S3.title) .. ")")
+    rog.hp = 90
+    local kw = B.People.IsKOS
+    B.People.IsKOS = function(self, n) return n == "Castor" end
+    V:Set("kos")
+    Go(1)
+    ok(S3.watch == FOE and S3.title == "Kill On Sight watch: Castor, Kill On Sight", "kill on sight")
+    B.People.IsKOS = kw
+    -- flag, fight
+    V:Set("flag")
+    B.Flags.carriers = { Horde = { name = "Castor", guid = FOE, enemy = true, x = rog.x, y = rog.y, posAt = GetTime() } }
+    Go(1)
+    ok(S3.watch == FOE and S3.title == "Flag carrier watch: Castor, has the Horde flag", "carrier (" .. tostring(S3.title) .. ")")
+    B.Flags.carriers = {}
+    V:Set("fight")
+    rog.x, rog.posAt = Mock.px + 5, GetTime() + 1
+    local dw = M3 or B.Map.Describe
+    B.Map.Describe = function() return "Blacksmith" end
+    Go(1.5)
+    ok(S3.watch == FOE and string.find(S3.title, "1 v 1 at Blacksmith", 1, true), "fight (" .. tostring(S3.title) .. ")")
+    -- the director: a cap beats the fight, soon but not at once
+    V:Set("auto")
+    Go(1)
+    ok(string.find(S3.title, "Auto director: ", 1, true) and string.find(S3.title, "1 v 1", 1, true), "director: the fight (" .. tostring(S3.title) .. ")")
+    Mock.Fire("UNIT_CASTEVENT", FOE, nil, "START", 21651, 10000)
+    rog.posAt = GetTime() + 3
+    Go(2.4)
+    ok(string.find(S3.title, "capping Blacksmith", 1, true), "then the cap (" .. tostring(S3.title) .. ")")
+    B.Map.Describe = dw
+    V.caps = {}
+    -- picking somebody yourself holds it, Me ends it
+    S3:Click()
+    ok(V.hold and V:On() and S3.watch == FOE, "your own pick holds the mode")
+    Go(3)
+    ok(S3.title == "Following Castor", "(" .. tostring(S3.title) .. ")")
+    S3:Home()
+    ok(not V:On() and not S3.watch, "Me: the mode is off")
+    V:Menu(true)
+    ok(V.menu:IsShown() and table.getn(V.menu.rows) == table.getn(V.MODES), "menu")
+    for _, r in ipairs(V.menu.rows) do ok(r.tipText and string.len(r.tipText) > 20, "every mode is explained") end
+    this = V.menu.rows[3]
+    this.scripts.OnClick()
+    ok(V:Mode() == "rogue" and not V.menu:IsShown(), "picked from the menu")
+    V:Set("off")
+    for _, k in ipairs({ "full", "back", "replay", "fly", "live", "watch" }) do ok(S3.frame[k].tipText, "button explained: " .. k) end
+    B.Field:Look(GetTime()) B.Field:Show()
+    for i = 1, 30 do this = B.Field.frame.rows[i] if this and this:IsShown() then this.scripts.OnEnter() end end
+    T.units, T.stealth, B.Flags.carriers, B.Incoming.bases, B.zone, B.Danger.Hostile = uw, stw, frw, bw, zw, hw
+    B.IsBG, B.Incoming.Counts = iw, cw
+    S3:Tick() S3:Tick()
+    S3:Click()
+  end
+  Mock.Tick(1)
+  S3:Frame()
+  ok(math.abs(S3.fx - (Mock.px + e.x)) < 0.01 and math.abs(S3.fy - (Mock.py + e.y)) < 0.01, "the camera is on them")
+  e.y = e.y + 15
+  S3:Frame()
+  ok(math.abs(S3.fy - (Mock.py + e.y)) < 0.01, "and moves as they move")
+  e.y = e.y - 15
+  S3:Title()
+  ok(S3.title == "Following Castor", "the title says whom (" .. tostring(S3.title) .. ")")
+  S3:Watch(nil)
+  Mock.Tick(1)
+  S3:Frame()
+  ok(math.abs(S3.fy - Mock.py) < 0.01 and not S3.watch and S3.dist == 200, "back to me, as far out as before")
+  S3:Tick()
+  ok(not S3.watch, "back to me stays so while the target is the same")
+  Mock.target = nil
+  S3:Tick()
+  Mock.target = FOE
+  B.db.scene.target = false
+  S3:Tick()
+  ok(not S3.watch, "follow my target off: only clicks in the window")
+  B.db.scene.target = true
+  S3:Tick()
+  ok(S3.watch == FOE, "targeted by a raid frame: followed")
+  Mock.target = nil
+  S3:Tick()
+  ok(S3.watch == FOE, "target gone: stays with them")
+  S3:Watch(nil)
+  Mock.Tick(1)
+  -- the enemy carries our flag: only theirs is on its stand; then it falls where the carrier was
+  local other = B.faction == "Horde" and "Alliance" or "Horde"
+  for i = 1, 4 do S3:Tick() end
+  ok(S3.things["flag" .. other] and not S3.things["flag" .. B.faction], "a flag at base stands there, a carried one doesn't")
+  B.Flags.carriers[B.faction].dropped = true
+  for i = 1, 3 do S3:Tick() end
+  ok(S3.things["down" .. B.faction] and S3.things["down" .. B.faction].ring == 4, "a dropped flag lies on the ground")
+  B.Flags.carriers[B.faction].dropped = nil
+  D.areas.q1 = { x = 5, y = 5, z = 0, spell = 10, radius = 8, hostile = true }
+  D.traps.q2 = { x = 5, y = 5, z = 0, entry = 2561, hostile = false }
+  for i = 1, 3 do S3:Tick() end
+  ok(S3.things.q1 and S3.things.q1.area == 10 and S3.things.q1.valid == false, "an enemy Blizzard, as the real spell")
+  ok(S3.things.q2 and S3.things.q2.go == 3071 and S3.things.q2.valid == true, "a teammate's trap")
+  D.areas.q1, D.traps.q2 = nil, nil
+  S3:Tick()
+  ok(not S3.things.q1 and not S3.things.q2 and not S3.things["down" .. B.faction], "over: gone")
+  -- full screen; Escape makes it small again
+  local specials = table.getn(UISpecialFrames)
+  UIParent:SetWidth(1600)
+  UIParent:SetHeight(900)
+  S3:Big(true)
+  ok(S3.frame:GetWidth() > B.db.scene.width and table.getn(UISpecialFrames) == specials + 1, "full screen")
+  S3.frame:Hide()
+  Mock.Tick(0.2)
+  ok(S3.open and not S3.big and S3.frame:IsShown() and S3.frame:GetWidth() == B.db.scene.width
+    and table.getn(UISpecialFrames) == specials, "Escape: small again, not closed")
+  Mock.target = tgtWas
+  B.Flags.carriers = flagsWas
+  T.units = { [FOE] = { name = "Castor", class = "MAGE", visible = true } }
+  S3:Tick()
+  -- casts and swings
+  local MEG = B.U.GuidOf("player")
+  local foeA, meA = S3.actors[FOE].a, S3.actors[MEG].a
+  Mock.Fire("UNIT_CASTEVENT", FOE, MEG, "START", 116, 2500)
+  ok(foeA.cast == 116 and foeA.at == meA and foeA.ms == 2500, "3D: they cast at me")
+  foeA.cast = nil
+  Mock.Fire("UNIT_CASTEVENT", FOE, MEG, "CAST", 116, 0)
+  ok(foeA.cast == nil, "the end of that cast isn't played twice")
+  Mock.Fire("UNIT_CASTEVENT", FOE, nil, "CAST", 1953, 0)
+  ok(foeA.cast == 1953 and foeA.at == nil, "an instant one")
+  foeA.cast = nil
+  Mock.Fire("UNIT_CASTEVENT", FOE, "0x00000000000000AA", "START", 116, 2500)
+  ok(foeA.cast == nil, "at somebody who isn't on the field: not played at themselves")
+  S3:Swing(FOE, MEG, S3.Outcome(128, 1))
+  ok(foeA.swing == "HIT" and foeA.crit == true, "a critical swing")
+  S3:Swing(FOE, MEG, S3.Outcome(16, 1))
+  ok(foeA.swing == "MISS", "a miss")
+
+  T.units[FOE].visible = nil
+  S3:Tick()
+  ok(models == 1 and not S3.actors[FOE] and table.getn(S3.free) >= 1 and not lab.text:IsShown(), "out of sight: let go")
+  local dist = S3.dist
+  S3:Zoom(1)
+  ok(S3.dist < dist, "wheel: nearer")
+  -- free flight
+  do
+    local held, bound, overWas, focus = {}, 0, Mock.over, nil
+    IsKeyDown = function(k) return held[k] or false end
+    SetOverrideBindingClick = function() bound = bound + 1 end
+    ClearOverrideBindings = function() bound = 0 end
+    GetCurrentKeyBoardFocus = function() return focus end
+    local gbkWas = GetBindingKey
+    local BIND = { MOVEFORWARD = { "W", "UP" }, MOVEBACKWARD = { "S" }, TURNLEFT = { "LEFT" }, STRAFELEFT = { "A" }, STRAFERIGHT = { "D" },
+                   JUMP = { "SPACE" }, TURNRIGHT = { "SHIFT-F" } }
+    GetBindingKey = function(a) local b = BIND[a] or {} return b[1], b[2] end
+    S3:Watch(nil)
+    Mock.now = Mock.now + 1
+    S3:Frame()
+    S3:Fly(true)
+    ok(S3.fly and S3.fly.x == S3.camX, "flies from where the camera is")
+    local function Step(n) for i = 1, n do Mock.now = Mock.now + 0.1 S3:Frame() end end
+    S3.yaw, S3.pitch = 0, 0
+    local x0, y0, z0 = S3.fly.x, S3.fly.y, S3.fly.z
+    held.W = true
+    Mock.over = nil
+    Step(5)
+    ok(bound == 0 and S3.fly.x == x0, "W held at the start: still the character's, nobody runs on")
+    held.W = nil
+    Step(1)
+    local taken = bound
+    ok(S3.sel and taken == 10, "then the keys are the camera's, wherever the mouse is")
+    -- clicks off and on; a drag out of the picture keeps the controls
+    held.LeftButton = true
+    Step(1)
+    ok(not S3.sel and bound == 0 and string.find(S3.title, "click the picture"), "a click elsewhere lets go")
+    held.LeftButton = nil
+    Step(1)
+    Mock.over = S3.frame
+    arg1 = "LeftButton"
+    S3.over.scripts.OnMouseDown()
+    held.LeftButton = true
+    Step(1)
+    ok(S3.sel and bound == taken, "a click on the picture takes them")
+    Mock.over = nil
+    Step(3)
+    ok(S3.sel and bound == taken, "dragging out of the window keeps them")
+    held.LeftButton = nil
+    S3.over.scripts.OnMouseUp()
+    ok(S3.fly and not S3.watch, "and that click went to nobody")
+    S3.esc.scripts.OnClick()
+    ok(not S3.sel and bound == 0 and S3.fly, "Escape lets go too")
+    S3:Select(true)
+    S3.yaw, S3.pitch = 0, 0
+    Step(1)
+    x0, y0, z0 = S3.fly.x, S3.fly.y, S3.fly.z
+    held.W = true
+    Step(10)
+    ok(S3.fly.x > x0 + 10 and math.abs(S3.fly.y - y0) < 0.01 and math.abs(S3.fly.z - z0) < 0.01, "W: ahead (" .. (S3.fly.x - x0) .. ")")
+    held.W, held.A = nil, true
+    Step(10)
+    ok(S3.fly.y > y0 + 10, "A, bound to strafe here: to the left")
+    held.A, held.SPACE = nil, true
+    Step(10)
+    ok(S3.fly.z > z0 + 10, "jump: up")
+    held.SPACE, held.LEFT = nil, true
+    Step(5)
+    ok(S3.yaw > 1.4 and S3.yaw < 1.7, "the turn key turns, a quarter circle in half a second (" .. S3.yaw .. ")")
+    held.LEFT = nil
+    Step(5)
+    S3.yaw = 0
+    -- the right button alone only turns; with the turn key it strafes; both buttons go ahead
+    Mock.over = S3.frame
+    Mock.cx, Mock.cy = 500, 400
+    UIParent:SetWidth(1600)
+    arg1 = "RightButton"
+    S3.over.scripts.OnMouseDown()
+    held.RightButton = true
+    Step(1)
+    x0, y0 = S3.fly.x, S3.fly.y
+    Step(5)
+    ok(math.abs(S3.fly.x - x0) < 0.1, "right button held: no flying off by itself")
+    held.LEFT = true
+    Step(5)
+    ok(S3.yaw == 0 and S3.fly.y > y0 + 5, "with the turn key: strafes")
+    held.LEFT, held.LeftButton = nil, true
+    Step(5)
+    ok(S3.fly.x > x0 + 5, "both buttons: ahead")
+    held.LeftButton = nil
+    arg1 = "LeftButton"
+    S3.over.scripts.OnMouseUp()
+    ok(S3.dragX, "one released: the other goes on turning")
+    held.RightButton = nil
+    arg1 = "RightButton"
+    S3.over.scripts.OnMouseUp()
+    ok(not S3.dragX and S3.fly, "both released")
+    Mock.cx, Mock.cy = nil, nil
+    held.NUMLOCK = true
+    Step(1)
+    held.NUMLOCK = nil
+    x0 = S3.fly.x
+    Step(5)
+    ok(S3.fly.x > x0 + 5, "autorun")
+    held.S = true
+    Step(1)
+    held.S = nil
+    Step(5)
+    x0 = S3.fly.x
+    Step(5)
+    ok(math.abs(S3.fly.x - x0) < 0.1, "back stops it")
+    focus = {}
+    Step(1)
+    ok(bound == 0, "typing: the keys are yours again")
+    focus = nil
+    S3:Zoom(1)
+    ok(B.db.scene.fly == 25 and S3.title == "Free flight, 25 yd/s", "wheel: faster")
+    B.db.scene.fly = 20
+    Step(1)
+    S3:Watch(FOE, "Castor", "MAGE")
+    ok(not S3.fly and bound == 0 and S3.watch == FOE and S3.pitch >= 0.12, "going to somebody lands")
+    S3:Fly(true)
+    Step(1)
+    S3:Fly(false)
+    Step(10)
+    ok(not S3.fly and not S3.watch and math.abs(S3.fx - Mock.px) < 0.01 and bound == 0, "Fly again: back to me")
+    S3:Fly(true)
+    Step(1)
+    S3.frame.scripts.OnHide()
+    ok(bound == 0, "window hidden: keys given back")
+    S3:Fly(false)
+    GetBindingKey = gbkWas
+    IsKeyDown, SetOverrideBindingClick, ClearOverrideBindings, GetCurrentKeyBoardFocus = nil, nil, nil, nil
+    Mock.over = overWas
+  end
+  -- a match recorded and played back
+  do
+    local R = B.Replay
+    R:Finish()
+    OctoBGReplays = {}
+    R.doneZone = nil
+    ok(R.Dec(R.Enc(262143, 3), 1, 3) == 262143 and R.Dec(R.Enc(370660, 4), 1, 4) == 370660, "numbers survive packing")
+    ok(R:Play(1) == false, "nothing recorded: says so")
+    local bz, sWas, fWas = B.zone, B.Timers.score, B.Flags.carriers
+    B.zone = "WSG"
+    B.Timers.score = { Alliance = { cur = 0 }, Horde = { cur = 0 } }
+    B.Flags.carriers = {}
+    B.Danger.areas, B.Danger.traps = {}, {}
+    T.units = { [FOE] = { name = "Castor", class = "MAGE", visible = true } }
+    local foe = Mock.units[FOE]
+    foe.x, foe.y, foe.hp = 0, 0, 80
+    local function Go(sec, fn)
+      for i = 1, sec * 2 do
+        Mock.now, Mock.clock = Mock.now + 0.5, (Mock.clock or 0) + 0.5
+        if fn then fn(i) end
+        R:Record()
+      end
+    end
+    Go(20)                                                   -- stands 20 s
+    Go(10, function() foe.x = foe.x + 3.5 end)               -- runs 70 yd in 10 s
+    Mock.Fire("UNIT_CASTEVENT", FOE, B.U.GuidOf("player"), "START", 116, 2500)
+    B.Flags.carriers = { [B.faction] = { name = "Castor", guid = FOE } }
+    B.Timers.score.Horde.cur = 1
+    B.Danger.areas = { z = { x = 9, y = 9, z = 0, spell = 10, radius = 8, hostile = true } }
+    Go(10)
+    B.Danger.areas = {}
+    B.Flags.carriers[B.faction].dropped = true
+    foe.hp = 0
+    Go(10)
+    T.units[FOE].visible = nil
+    Go(20)
+    for i = 1, 3 do R:Look() end
+    local rec = OctoBGReplays[1]
+    ok(rec and rec == R.rec and table.getn(rec.players) == 2, "recorded: two players")
+    local gear = (rec.players[1].n == "Castor" and rec.players[1] or rec.players[2]).i
+    ok(gear == "2:123:7,", "with their gear (" .. tostring(gear) .. ")")
+    R:Finish(1)
+    ok(not rec.open and rec.len > 69 and rec.len < 72, "its length (" .. rec.len .. ")")
+    local size = 0
+    for _, l in ipairs(rec.tracks) do for _, s in ipairs(l) do size = size + string.len(s) end end
+    ok(size < 1500, "standing costs nothing (" .. size .. " letters)")
+
+    local gone = Mock.units[FOE]
+    Mock.units[FOE] = nil                                    -- they left: the body comes from the recording
+    ok(R:Play(1) and S3.replay and S3.open and ground == 489, "plays in the 3D window")
+    local foeI = rec.players[1].n == "Castor" and 1 or 2
+    local key = "r" .. foeI
+    R:Seek(10)
+    local x0 = R:At(foeI)
+    R:Seek(19)
+    ok(math.abs(R:At(foeI) - x0) < 0.2, "they stand while they stood, no sliding")
+    R:Seek(25)
+    local x1 = R:At(foeI)
+    ok(x1 - x0 > 25 and x1 - x0 < 45, "half way through the run (" .. (x1 - x0) .. ")")
+    for i = 1, 3 do S3:Tick() end
+    local act = S3.actors[key]
+    ok(act and act.a.body and act.a.body.raceID == 1 and act.a.items[2] == 123, "dressed from the recording")
+    R:Seek(29)
+    P0 = act and act.a
+    P0.cast = nil
+    for i = 1, 10 do Mock.now = Mock.now + 0.2 R:Advance() end
+    ok(P0.cast == 116, "casts again when they cast")
+    for i = 1, 4 do S3:Tick() end
+    ok(S3.actors[key].flag == B.faction, "carries the flag again")
+    ok(S3.things.a1 and S3.things.a1.area == 10, "the Blizzard too")
+    ok(string.find(R.bar.time:GetText() or "", ": |cffff6a5a1", 1, true), "the score of that moment")
+    R:Seek(45)
+    S3:Tick()
+    S3:Tick()
+    ok(S3.actors[key].anim == 6 and S3.things["down" .. B.faction] and not S3.things.a1, "dead, the flag on the ground, Blizzard over")
+    -- jumping: flags and deaths
+    local mo = S3.replay.moments
+    local words = ""
+    for _, m in ipairs(mo) do words = words .. m.text .. ";" end
+    ok(words == "Castor took our flag;Castor dropped our flag;Castor died;" or words == "Castor took our flag;Castor died;Castor dropped our flag;",
+      "the match's moments (" .. words .. ")")
+    R:Seek(5)
+    local m1 = R:Jump(1)
+    ok(m1 and m1.text == "Castor took our flag" and math.abs(S3.replay.t - (m1.t - 3)) < 0.01, "jumps to 3 s before the flag was taken")
+    ok(S3.watch == key and R.bar.caption:GetText() == m1.text, "watches who took it, with words")
+    R:Mode() R:Mode()
+    local m2 = R:Jump(1)
+    ok(R.bar.mode.text:GetText() == "Deaths" and m2 and m2.text == "Castor died", "deaths only")
+    ok(R:Jump(1) == nil, "nothing after the last one")
+    R:Mode()
+    R:Seek(60)
+    ok(R:Jump(-1) == nil, "I never died")
+    R:Mode()
+    R:Seek(60)
+    ok(R:Jump(-1) ~= nil and S3.replay.t < 60, "and back")
+    S3:Watch(nil)
+    -- the name list: everybody, a click watches them, folds away
+    S3.over:SetHeight(400)
+    R:Seek(25)
+    for i = 1, 3 do S3:Tick() end
+    local nl = R.names
+    ok(nl:IsShown() and nl.rows[4]:IsShown() and nl.rows[4].line == foeI, "names: my team, me, enemies, Castor")
+    this = nl.rows[4]
+    nl.rows[4].scripts.OnClick()
+    ok(S3.watch == key and nl.rows[4].on:IsShown(), "a click on a name watches them")
+    this = nl.rows[2]
+    nl.rows[2].scripts.OnClick()
+    ok(not S3.watch, "my own name: back to me")
+    this = nl.rows[3]
+    nl.rows[3].scripts.OnClick()
+    ok(not nl.rows[4]:IsShown() and nl.rows[3]:IsShown(), "a team folds away")
+    this = nl.top
+    nl.top.scripts.OnClick()
+    ok(not nl.rows[1]:IsShown() and nl:GetHeight() == 18 and B.db.replay.names == false, "all of it folds to one line, and stays so")
+    nl.top.scripts.OnClick()
+    B.db.replay.foldThem = false
+    S3.replay.lines = nil
+    S3.over:SetHeight(18 + 6 + 28)                         -- room for two lines
+    R:Names()
+    this, arg1 = nl, -1
+    nl.scripts.OnMouseWheel()
+    ok(nl.rows[2].line == foeI and not nl.rows[3]:IsShown(), "too many for the window: the wheel scrolls")
+    -- the list of matches
+    R:Picker()
+    ok(R.picker:IsShown() and R.picker.rows[1].n == 1 and string.find(R.picker.rows[1].text:GetText(), "Warsong Gulch"), "the list of matches")
+    ok(string.find(R.picker.rows[1].text:GetText(), B.faction == "Alliance" and "won" or "lost"), "with how it ended")
+    R:Picker()
+    ok(not R.picker:IsShown(), "and shut again")
+    R:Seek(60)
+    S3:Tick()
+    ok(not S3.actors[key], "out of sight then: not shown")
+    R:Pause()
+    Mock.now = Mock.now + 1
+    R:Advance()
+    local _, _, shown = string.find(R.bar.play.text:GetText() or "", "(%a+)")
+    ok(shown == "Play", "paused")
+    R:Pause()
+    R:Speed()
+    ok(R.bar.speed.text:GetText() == "2x", "twice as fast")
+    Mock.units[FOE] = gone
+    foe.hp = 80
+    ok(R:Live() and not S3.replay and not R.bar:IsShown() and not R.names:IsShown(), "back to live")
+    ok(table.getn(R:List()) == 1, "listed")
+    -- too short to keep; and after a /reload the same match goes on
+    R.doneZone = nil
+    Go(5)
+    R:Finish()
+    ok(table.getn(OctoBGReplays) == 1, "a few seconds aren't kept")
+    Go(5)
+    R:Flush(true)
+    local open = OctoBGReplays[1]
+    R.rec = nil
+    Go(5)
+    ok(R.rec == open and table.getn(OctoBGReplays) == 2 and table.getn(open.players) == 1, "goes on after a /reload")
+    R:Finish()
+    B.db.replay.record = false
+    B.zone, B.Timers.score, B.Flags.carriers, OctoBGReplays = bz, sWas, fWas, {}
+    P0 = nil
+  end
+  S3.scene.SetCameraPosition = function() error("scene broke") end
+  S3:Try(S3.Frame, S3)
+  ok(S3.broken, "an error in the scene stops it")
+  Mock.Tick(0.2)
+  ok(not S3.open and models == 0 and ground == nil, "and everything is let go")
+  B.errors = {}
+  S3.broken = nil
+  T.units = unitsWas
+  CreateFrame, UnitIsVisible = frameWas, visWas
+
+  C_VoiceChat, C_TTSSettings = vcWas, ttsWas
+  SP2.found = nil
+  Mock.units[FOE] = nil
+  T.units[FOE] = nil
+  B.db.replay.record = true
+  B.zone, B.env.safe, B.U.SpellInfo, B.env.classicapi = zoneWas, safeWas, spellWas, activeWas
+  B.Flags.carriers = {}
+  B:RefreshActive()
 end
 
 -- enemy list: names never under the cooldown icons, at any width
@@ -1305,6 +2441,281 @@ do
     "probe reports spell events and the GUID form")
   ok(string.find(out, "addon channel", 1, true), "probe reports on the addon channel")
   if B.Sync:Channel() then ok(string.find(out, "works", 1, true), "the echo coming back = channel works") end
+end
+
+-- totem killer: a button per enemy totem in range, a click attacks it your way
+do
+  local TT = B.Totems
+  local db = B.db.totems
+  local wasTest = B.test
+  if wasTest then B.U.SetLocked(true) end
+  local casts = {}
+  local realCast = CastSpellByName
+  CastSpellByName = function(s, g) table.insert(casts, { s, g }) end
+  local GR, TR, WF, MINE, MAN = "0xF130000F0A000001", "0xF130000F0B000002", "0xF130000F0C000003", "0xF130000F0D000004", "0xF130000F0E000005"
+  local friendly = (Mock.faction == "Alliance") and "Alliance" or "Horde"
+  local hostile = (friendly == "Alliance") and "Horde" or "Alliance"
+  Mock.Enemy(GR, "Grounding Totem", "", 10, 0, { npc = true, ctype = "Totem", faction = hostile, hp = 5 })
+  Mock.Enemy(TR, "Tremor Totem", "", 6, 0, { npc = true, ctype = "Totem", faction = hostile, hp = 5 })
+  Mock.Enemy(WF, "Windfury Totem III", "", 50, 0, { npc = true, ctype = "Totem", faction = hostile, hp = 5 })
+  Mock.Enemy(MINE, "Searing Totem IV", "", 3, 0, { npc = true, ctype = "Totem", faction = friendly, hp = 5 })
+  Mock.Enemy(MAN, "Guard", "", 4, 0, { npc = true, faction = hostile })
+  ok(TT.on and not TT.frame:IsShown(), "totems: no button with none around")
+  Mock.Fire("UNIT_CASTEVENT", GR, "", "CAST", 8178, 0)          -- seen casting
+  Mock.Plate(TR)                                                -- seen by its nameplate
+  Mock.Fire("SPELL_DAMAGE_EVENT_OTHER", "0x0000000000000009", WF, 1, 1)
+  Mock.Fire("UNIT_CASTEVENT", MINE, "", "CAST", 3606, 0)
+  Mock.Fire("UNIT_CASTEVENT", MAN, "", "CAST", 1, 0)
+  Mock.Tick(0.7)
+  ok(TT.cand[GR] and TT.cand[TR] and TT.cand[WF], "totems are noticed from casts, hits and nameplates")
+  ok(not TT.cand[MAN] and TT.known[MAN] == false, "a creature that isn't a totem is asked once and forgotten")
+  ok(TT.frame:IsShown() and table.getn(TT.list) == 2, "only enemy totems inside the range get a button (" .. table.getn(TT.list) .. ")")
+  ok(TT.list[1].guid == GR and TT.list[2].guid == TR, "most important first: Grounding before Tremor")
+  ok(TT.buttons[1]:IsShown() and TT.buttons[2]:IsShown() and not TT.buttons[3]:IsShown(), "one button each")
+  ok(TT.buttons[1].icon.texture == "Interface\\Icons\\Spell_Nature_GroundingTotem" and TT.buttons[1].label.text == "Grounding", "its icon and name")
+  ok(tostring(TT.buttons[1].dist.text) == "10", "and how far it is (" .. tostring(TT.buttons[1].dist.text) .. ")")
+  db.order = "near"
+  TT:Changed()
+  Mock.Tick(0.3)
+  ok(TT.list[1].guid == TR, "or nearest first")
+  db.order = "important"
+  db.range = 60
+  TT:Changed()
+  Mock.Tick(0.3)
+  ok(table.getn(TT.list) == 3 and TT.list[3].base == "Windfury Totem", "a wider range brings in the far one, rank dropped from its name")
+  db.range = 30
+  TT:Changed()
+  Mock.Tick(0.3)
+  -- a click: target it and attack; a second click never switches the attack off
+  local FOE = "0x00000000000000E9"
+  Mock.Enemy(FOE, "Victim", "MAGE", 8, 8, { faction = hostile })
+  Mock.target = FOE
+  db.action, Mock.wand = "attack", nil
+  local a0 = Mock.attackCalls
+  Mock.Run(TT.buttons[1], "OnClick", "LeftButton")
+  ok(Mock.target == GR and Mock.attackCalls == a0 + 1 and TT.cur == GR, "click: the totem is targeted and attacked")
+  Mock.Fire("PLAYER_ENTER_COMBAT")
+  Mock.Run(TT.buttons[1], "OnClick", "LeftButton")
+  ok(Mock.attackCalls == a0 + 1, "a second click doesn't switch the attack off")
+  -- it dies: the old target comes back
+  Mock.units[GR] = nil
+  Mock.Fire("UNIT_DIED", GR)
+  ok(Mock.target == FOE and not TT.cur, "the totem dies: your old target is back")
+  Mock.Tick(0.3)
+  ok(TT.list[1].guid == TR and table.getn(TT.list) == 1, "and its button is gone")
+  Mock.Fire("PLAYER_LEAVE_COMBAT")
+  -- wand
+  db.action = "auto"
+  Mock.wand = true
+  local kind, spell = TT:Mode(TT.list[1])
+  ok(kind == "repeat" and spell == "Shoot", "best for my class with a wand: Shoot")
+  Mock.Run(TT.buttons[1], "OnClick", "LeftButton")
+  ok(Mock.target == TR and casts[table.getn(casts)][1] == "Shoot", "the wand is fired at it")
+  Mock.Fire("START_AUTOREPEAT_SPELL")
+  local nc = table.getn(casts)
+  Mock.Run(TT.buttons[1], "OnClick", "LeftButton")
+  ok(table.getn(casts) == nc, "clicking again while shooting doesn't stop the wand")
+  -- shooting something else, then a totem: the switch stops the wand, it is started again
+  Mock.target = FOE
+  Mock.Run(TT.buttons[1], "OnClick", "LeftButton")
+  Mock.Fire("STOP_AUTOREPEAT_SPELL")
+  Mock.Tick(0.7)
+  ok(table.getn(casts) == nc + 1 and casts[nc + 1][1] == "Shoot", "a wand stopped by the target switch is started again")
+  Mock.Fire("STOP_AUTOREPEAT_SPELL")
+  -- the events' word stuck on "shooting" (a missed stop): the Shoot button on your bars is asked instead
+  local realHas, realAuto = HasAction, IsAutoRepeatAction
+  local shooting = false
+  HasAction = function(i) return i == 2 end
+  IsAutoRepeatAction = function(i) return i == 2 and shooting end
+  TT.slotsDirty, TT.attackSlot, TT.repeatSlot = false, nil, { Shoot = 2 }
+  TT.repeating = true
+  Mock.target = FOE
+  local n1 = table.getn(casts)
+  Mock.Run(TT.buttons[1], "OnClick", "LeftButton")
+  ok(table.getn(casts) == n1 + 1, "a missed 'stopped shooting' no longer blocks the wand: the Shoot button says")
+  Mock.Tick(1.5)
+  ok(table.getn(casts) == n1 + 1, "no second press before the shot can land (pressing again starts the aim over)")
+  Mock.Tick(1.5)
+  ok(table.getn(casts) == n1 + 2, "no shot after a whole shot's time: pressed again (" .. (table.getn(casts) - n1) .. ")")
+  Mock.Fire("UI_ERROR_MESSAGE", "Interrupted")
+  Mock.Tick(0.6)
+  ok(table.getn(casts) == n1 + 3, "the game says interrupted: pressed again soon")
+  shooting = true
+  Mock.Fire("START_AUTOREPEAT_SPELL")
+  local n2 = table.getn(casts)
+  Mock.Tick(3)
+  ok(table.getn(casts) == n2, "and leaves it alone once it shoots")
+  -- switching while the wand runs: stopped first, the stop's own "Interrupted" echo ignored, one fresh press
+  local stops = 0
+  SpellStopCasting = function() stops = stops + 1 end
+  Mock.target = FOE
+  local n3 = table.getn(casts)
+  Mock.Run(TT.buttons[1], "OnClick", "LeftButton")
+  ok(stops == 1 and table.getn(casts) == n3, "wand running: stopped before the switch, no press yet")
+  shooting = false
+  Mock.Tick(0.1)
+  Mock.Fire("UI_ERROR_MESSAGE", "Interrupted")
+  Mock.Tick(0.3)
+  ok(table.getn(casts) == n3, "still waiting for the game's 'wand off'")
+  Mock.Fire("STOP_AUTOREPEAT_SPELL")
+  Mock.Tick(0.2)
+  ok(table.getn(casts) == n3, "'wand off': no press at that very moment (it gets interrupted)")
+  Mock.Tick(0.4)
+  ok(table.getn(casts) == n3 + 1 and stops == 1, "the stop's echo is ignored; one fresh press")
+  Mock.Fire("START_AUTOREPEAT_SPELL")
+  Mock.Tick(3)
+  ok(table.getn(casts) == n3 + 1 and stops == 1, "the wand said on: left alone")
+  -- stuck: the button says on, but the game never said "wand on" after our press
+  Mock.Fire("STOP_AUTOREPEAT_SPELL")
+  shooting = false
+  Mock.target = FOE
+  Mock.Run(TT.buttons[1], "OnClick", "LeftButton")
+  local n4 = table.getn(casts)
+  shooting = true
+  Mock.Tick(0.7)
+  ok(stops == 2 and table.getn(casts) == n4, "looks on without 'wand on': stopped once, no press yet")
+  shooting = false
+  Mock.Tick(1.3)
+  ok(stops == 2 and table.getn(casts) == n4 + 1, "no 'wand off' came: pressed fresh anyway after a moment")
+  SpellStopCasting = nil
+  -- hunting: a totem the game won't let you shoot is skipped for a while, the hunt goes on
+  shooting = false
+  db.chain = true
+  Mock.target = FOE
+  Mock.Run(TT.buttons[1], "OnClick", "LeftButton")
+  Mock.Fire("UI_ERROR_MESSAGE", "Target not in line of sight")
+  ok(TT.lastError == "Target not in line of sight", "the game's reason is kept")
+  Mock.Tick(9)
+  ok(TT.cand[TR] and (TT.cand[TR].failUntil or 0) > GetTime() and TT.cur ~= TR, "refused again and again: skipped, on to the next")
+  Mock.Tick(2)
+  ok(not TT.hunt, "nothing else to shoot: the hunt ends")
+  db.chain = false
+  if TT.cand[TR] then TT.cand[TR].failUntil = nil end
+  HasAction, IsAutoRepeatAction = realHas, realAuto
+  TT.slotsDirty, TT.repeating = true, nil
+  ok(TT.Norm("0xf130000f0b000002") == TR and TT.Norm("0xF13000F0B000002") == "0x0F13000F0B000002", "GUIDs in one spelling")
+  Mock.wand = nil
+  -- a spell: straight at the totem, the target stays
+  db.action, db.spell = "spell", "Fire Blast"
+  Mock.target = FOE
+  Mock.Run(TT.buttons[1], "OnClick", "LeftButton")
+  local last = casts[table.getn(casts)]
+  ok(last[1] == "Fire Blast" and last[2] == TR and Mock.target == FOE, "a spell goes at the totem and your target stays")
+  -- the key, and the pet
+  db.action, db.pet = "attack", true
+  Mock.units.pet = { guid = "0xF140000000000001", name = "Pet", near = true, faction = friendly }
+  local p0 = Mock.petAttacks
+  OctoBG_AttackTotem()
+  ok(Mock.target == TR and Mock.petAttacks == p0 + 1, "the key attacks the first totem, the pet goes too")
+  Mock.units.pet = nil
+  db.pet = false
+  -- hiding a kind
+  Mock.shift = true
+  Mock.Run(TT.buttons[1], "OnClick", "RightButton")
+  Mock.shift = nil
+  Mock.Tick(0.3)
+  ok(db.ignore["Tremor Totem"] and not TT.frame:IsShown(), "Shift + right-click hides that kind for good")
+  db.ignore = {}
+  TT:Changed()
+  Mock.Tick(0.3)
+  ok(TT.frame:IsShown(), "and the options bring it back")
+  -- my own order, and going on until every totem is dead (new ones too)
+  local G2, W2, M2, P2 = "0xF130000F1A000011", "0xF130000F1B000012", "0xF130000F1C000013", "0xF130000F1D000014"
+  Mock.Enemy(G2, "Grounding Totem", "", 10, 2, { npc = true, ctype = "Totem", faction = hostile, hp = 5 })
+  Mock.Enemy(W2, "Windfury Totem III", "", 12, 0, { npc = true, ctype = "Totem", faction = hostile, hp = 5 })
+  Mock.Enemy(M2, "Mana Spring Totem IV", "", 16, 0, { npc = true, ctype = "Totem", faction = hostile, hp = 5 })
+  Mock.Fire("UNIT_CASTEVENT", G2, "", "CAST", 8178, 0)
+  Mock.Fire("UNIT_CASTEVENT", W2, "", "CAST", 8512, 0)
+  Mock.Fire("UNIT_CASTEVENT", M2, "", "CAST", 10497, 0)
+  db.count = 5
+  TT:SetMine(1, "Mana Spring Totem")
+  TT:SetMine(2, "Windfury Totem")
+  Mock.Tick(0.3)
+  ok(db.order == "mine" and TT.list[1].guid == M2 and TT.list[2].guid == W2 and TT.list[3].guid == G2
+     and TT.list[4].guid == TR, "my own order: Mana Spring, Windfury, then the usual order")
+  TT:SetMine(3, "Windfury Totem")
+  ok(db.mine[3] == "Windfury Totem" and db.mine[2] == "", "a kind put in another place leaves its old one")
+  TT:SetMine(2, "Windfury Totem")
+  TT:SetMine(3, "")
+  db.onlyMine = true
+  TT:Changed()
+  Mock.Tick(0.3)
+  ok(table.getn(TT.list) == 2, "only the ones in my list")
+  db.onlyMine = false
+  TT:Changed()
+  Mock.Tick(0.3)
+  db.chain, db.action = true, "attack"
+  Mock.target = FOE
+  Mock.Fire("PLAYER_LEAVE_COMBAT")
+  local c0 = Mock.attackCalls
+  Mock.Run(TT.buttons[1], "OnClick", "LeftButton")
+  Mock.Fire("PLAYER_ENTER_COMBAT")
+  ok(Mock.target == M2 and TT.hunt and Mock.attackCalls == c0 + 1, "chain: the first one is attacked")
+  Mock.units[M2] = nil
+  Mock.Fire("UNIT_DIED", M2)
+  Mock.Tick(0.3)
+  ok(Mock.target == W2 and TT.cur == W2 and Mock.attackCalls == c0 + 1, "on to the next one; the swing still looks on")
+  Mock.Fire("PLAYER_LEAVE_COMBAT")                                -- the server says it stopped, late
+  Mock.Tick(0.7)
+  ok(Mock.attackCalls >= c0 + 2, "the swing stopped late is started again")
+  Mock.Fire("PLAYER_ENTER_COMBAT")
+  Mock.units[W2] = nil                                            -- no death event: noticed by the tick
+  Mock.Tick(0.3)
+  ok(Mock.target == G2 and TT.cur == G2, "third one")
+  Mock.Enemy(P2, "Poison Cleansing Totem", "", 9, 0, { npc = true, ctype = "Totem", faction = hostile, hp = 5 })
+  Mock.Fire("UNIT_CASTEVENT", P2, "", "CAST", 8166, 0)
+  Mock.units[G2] = nil
+  Mock.Fire("UNIT_DIED", G2)
+  Mock.Tick(0.3)
+  ok(TT.cur == TR, "fourth one (" .. tostring(TT.cur) .. ")")
+  Mock.units[TR] = nil
+  Mock.Fire("UNIT_DIED", TR)
+  Mock.Tick(0.3)
+  ok(TT.cur == P2 and Mock.target == P2, "and the one he dropped meanwhile")
+  Mock.units[P2] = nil
+  Mock.Fire("UNIT_DIED", P2)
+  Mock.Tick(0.5)
+  ok(TT.hunt and not TT.cur, "none left: it waits a moment for a new one")
+  Mock.Tick(1.5)
+  ok(not TT.hunt and Mock.target == FOE, "then your old target is back")
+  local N2 = "0xF130000F1E000015"
+  Mock.Enemy(N2, "Searing Totem", "", 7, 0, { npc = true, ctype = "Totem", faction = hostile, hp = 5 })
+  Mock.Fire("UNIT_CASTEVENT", N2, "", "CAST", 3606, 0)
+  Mock.Tick(0.5)
+  ok(TT.hunt and TT.cur == N2 and Mock.target == N2, "still armed: a new drop starts the hunt again by itself")
+  Mock.units[N2] = nil
+  Mock.Fire("UNIT_DIED", N2)
+  Mock.Tick(2)
+  ok(not TT.hunt and Mock.target == FOE, "and your target comes back again")
+  Mock.Tick(21)
+  ok(not TT.armedUntil, "armed only for a while")
+  Mock.Fire("PLAYER_LEAVE_COMBAT")
+  db.chain, db.order, db.count, db.onlyMine = false, "important", 3, false
+  TT:FillMine(true)
+  ok(db.mine[1] == "" and db.mine[8] == "", "my own order emptied")
+  Mock.Enemy(TR, "Tremor Totem", "", 6, 0, { npc = true, ctype = "Totem", faction = hostile, hp = 5 })
+  Mock.Plate(TR)
+  Mock.Tick(0.7)
+  -- switched off
+  db.enabled = false
+  TT:Changed()
+  Mock.Tick(0.3)
+  ok(not TT.frame:IsShown() and not TT:Top(), "switched off: nothing shows, the key does nothing")
+  db.enabled = true
+  TT:Changed()
+  -- arranging with no totems: sample buttons
+  Mock.units[TR], Mock.units[WF], Mock.units[MINE] = nil, nil, nil
+  Mock.Tick(0.5)
+  ok(not TT.frame:IsShown() and TT.ncand == 0, "gone totems are forgotten")
+  B.U.SetLocked(false)
+  Mock.Tick(0.3)
+  ok(TT.frame:IsShown() and TT.list[1].fake and TT.buttons[3]:IsShown(), "Move frames: sample buttons to place")
+  ok(not TT:Attack(TT.list[1]), "samples can't be attacked")
+  B.U.SetLocked(true)
+  Mock.Tick(0.3)
+  if not wasTest then ok(not TT.frame:IsShown(), "and away again") else B.U.SetLocked(false) end
+  CastSpellByName = realCast
+  Mock.target = nil
 end
 
 -- the coffee button: opens nothing by itself, copies the link or marks it for Ctrl+C

@@ -60,16 +60,18 @@ StaticPopupDialogs["OCTOBG_SPY_ANNOUNCE"] = {
 
 -- ---------------------------------------------------------------- helpers
 
-local function Mark(ok)
-  return ok and "|cff55ff55yes|r" or "|cffff5555no|r"
+local function Mark(ok, ver)
+  return ok and ("|cff55ff55" .. (ver or "yes") .. "|r") or "|cffff5555no|r"
 end
 
 function O:StatusLine()
   local e = B.env
   local cal
   if B.Map:CalibrationDone() then cal = "|cff55ff55calibrated|r" else cal = "|cffffd100learning (run forward a bit)|r" end
-  return "SuperWoW " .. Mark(e.superwow) .. "  nampower " .. Mark(e.nampower) .. "  UnitXP " .. Mark(e.unitxp)
-    .. "  ClassicAPI " .. Mark(e.classicapi) .. "  facing " .. cal
+  local v = e.ver or {}
+  return "SuperWoW " .. Mark(e.superwow, v.superwow) .. "  nampower " .. Mark(e.nampower, v.nampower)
+    .. "  UnitXP " .. Mark(e.unitxp) .. "  ClassicAPI " .. Mark(e.classicapi, v.classicapi)
+    .. "  DucielPerf " .. Mark(e.duciel) .. "  VanillaHelpers " .. Mark(e.helpers) .. "  facing " .. cal
 end
 
 -- Check / slider bound to a key of a settings table (tbl is a function so
@@ -175,10 +177,12 @@ BUILD.start = function(p)
   W.Card(p, "Your client", { text = "The game add-ons (DLLs) OctoBG can use. Green = found. Missing ones only switch off a few extras." })
   W.Live(p, function()
     local e = B.env
-    return "SuperWoW " .. Mark(e.superwow) .. " |cff999999- enemy positions, spell names|r\n"
-      .. "nampower " .. Mark(e.nampower) .. " |cff999999- finding enemies, nameplates, cooldown lengths|r\n"
+    local v = e.ver or {}
+    return "SuperWoW " .. Mark(e.superwow, v.superwow) .. " |cff999999- enemy positions, casts, spell names|r\n"
+      .. "nampower " .. Mark(e.nampower, v.nampower) .. " |cff999999- finding enemies, nameplates, cooldown lengths|r\n"
       .. "UnitXP_SP3 " .. Mark(e.unitxp) .. " |cff999999- distances and line of sight|r\n"
-      .. "ClassicAPI " .. Mark(e.classicapi) .. " |cff999999- which way you face, spell icons, copy to clipboard|r"
+      .. "ClassicAPI " .. Mark(e.classicapi, v.classicapi) .. " |cff999999- which way everyone faces, real cooldown lengths; "
+      .. "stands in for SuperWoW and UnitXP_SP3 when they are missing|r"
   end, 4)
   local old = B.CD:OldLoaded() or B.People:SpyLoaded()
   W.Card(p, "The old addons", { folded = not old,
@@ -231,6 +235,7 @@ BUILD.map = function(p)
   W.Card(p, "What is drawn", { text = "Choose what appears on the map." })
   Chk(p, "Enemies", "Off: the map only shows you, your group and the bases.", M, "enemies")
   Chk(p, "Arrows for runners", "A running enemy's triangle points the way they are going. Off: always plain triangles.", M, "heading")
+  Chk(p, "Show where they look", "An enemy standing still points the way they are facing. Needs ClassicAPI.", M, "looking")
   Chk(p, "Hover and click enemies", "Hover an enemy to see who it is, click to target them. Off: clicks go through the map to the game.", M, "mouse", MapLayout)
   Chk(p, "Enemy count under it", "A line under the map: how many enemies it shows and where the enemy flag carrier is.", M, "count")
   Drop(p, "Names", "Small names under the triangles: none, only your target and Kill On Sight, or everyone.", MAP_NAMES, M, "names")
@@ -267,6 +272,11 @@ BUILD.map = function(p)
     "heightBox", Redraw)
   Drop(p, "Box in the corner", nil, { { key = "BOTTOMLEFT", label = "Bottom left" }, { key = "BOTTOMRIGHT", label = "Bottom right" },
     { key = "TOPLEFT", label = "Top left" }, { key = "TOPRIGHT", label = "Top right" } }, M, "heightBoxAt", Redraw)
+  local function MN() return B.db.mini end
+  W.Card(p, "Enemies on the minimap", { text = "The enemies OctoBG knows, as class-coloured arrows on the game's own minimap." })
+  Chk(p, "Show them there", "In battlegrounds, arenas, and wherever OctoBG watches for enemies.", MN, "enabled")
+  Chk(p, "Far ones at the edge", "Enemies beyond the minimap sit small on its rim.", MN, "edge")
+  Sld(p, "Marker size", nil, 8, 40, 1, MN, "dot", nil, Px)
   W.Card(p, "Map look", { text = "The frame round the map, in the game's own art." })
   Drop(p, "Border", nil, B.TacMap.BORDERS, M, "border", MapLayout)
   W.Color(p, "Border colour", "For the line, tooltip and solid borders.", function() local c = B.db.map.borderColor return c[1], c[2], c[3] end,
@@ -310,12 +320,134 @@ BUILD.flags = function(p)
   W.Buttons(p, { { "Call it now", function() B.Flags:Announce(B.Flags:Enemy()) end, 120,
     "Posts the enemy carrier's call once (same as Ctrl-clicking their row)." } })
   W.Note(p, "\"With 4\" counts enemies within 30 yards of the carrier that you or teammates with OctoBG can see.")
+  local function GR() return B.db.ground end
+  local function Redraw() B.Ground:Clear() end
+  local function Colour(label, key)
+    W.Color(p, label, nil, function() local c = GR()[key] return c[1], c[2], c[3] end,
+      function(r, g, b) GR()[key] = { r, g, b } Redraw() end)
+  end
+  W.Card(p, "Circles on the ground", { text = "Circles in the game world under the flag carriers and a dropped flag. Without DucielPerf: a flag over the carriers' heads." })
+  Chk(p, "Mark them in the world", "Warsong Gulch: circles for carriers and flags your game can see, or the flag over the head.", GR, "enabled", Redraw)
+  Chk(p, "Enemy carrier", "Marks the enemy who has our flag.", GR, "enemy", Redraw)
+  Chk(p, "Our carrier", "Marks our own carrier (no circle under yourself).", GR, "friend", Redraw)
+  Chk(p, "Dropped flags", "A dashed circle around a flag lying on the ground, within 100 yards. DucielPerf only.", GR, "dropped", Redraw)
+  Chk(p, "Flag over the head", "For playing without DucielPerf: a flag above the carriers' nameplates. Nameplates must be on (V enemies, Shift-V friends). Not used while DucielPerf draws circles.", GR, "head", Redraw)
+  Colour("Enemy carrier's colour", "cEnemy")
+  Colour("Our carrier's colour", "cFriend")
+  Colour("Dropped flag's colour", "cDropped")
+  Sld(p, "Circle size", "How far the carriers' circles reach, in yards.", 2, 12, 1, GR, "radius", Redraw, Yd)
+  Sld(p, "Filling", "How strongly the inside is coloured. 0 = only the edge.", 0, 0.6, 0.05, GR, "fill", Redraw, Pct)
+  Sld(p, "Flag size", "Size of the flag over the head.", 16, 48, 2, GR, "headSize", nil, Px)
+  W.Buttons(p, { { "Show a sample", function() B.Ground:Test() end, 160, "Circles around you for 6 seconds, or under your target for 20." },
+    { "Show the flag", function() B.Ground:TestHead() end, 130, "The flag over your target's nameplate for 20 seconds." } })
+  W.Live(p, function()
+    return "DucielPerf: " .. (B.Ground:Available() and "|cff55ff55found|r" or "|cffff5555not found|r - carriers get the flag over the head")
+  end, 1)
   W.Card(p, "Clicks and keys", { text = "What happens when you click a carrier." })
   W.Edit(p, "Right-click spell", "The spell cast on the carrier when you right-click their row. Priests: Mind Vision lets you watch them from anywhere. Leave empty to only target.",
     function() return B.Flags:Spell() end, function(v) B.db.flags.spell = v end)
   W.Buttons(p, { { "Use my class default", function() B.db.flags.spell = nil end, 160,
     "Priest: Mind Vision, Hunter: Hunter's Mark, everyone else: just target." } })
   W.KeyBind(p, "Interact key", "Press it standing on a dropped flag to return ours or pick theirs up. See the Interact key page.", "OCTOBG_INTERACT")
+end
+
+BUILD.danger = function(p)
+  local function DG() return B.db.danger end
+  local function Clear() B.Danger:Clear() end
+  W.Card(p, "Cast at you", { text = "When an enemy player casts a spell at you: its icon and time, with an arrow on the side it comes from." })
+  Chk(p, "Show casts at me", "The arrow counts from the way your character faces.", DG, "casts", Clear)
+  Chk(p, "Only crowd control", "Only Polymorph, Fear, Roots and the like.", DG, "ccOnly", Clear)
+  Chk(p, "Warning sound", "A sound for crowd control and big hits.", DG, "sound")
+  Sld(p, "Distance from you", "How far from the middle of the screen the icons sit.", 60, 300, 10, DG, "radius", nil, Px)
+  Sld(p, "Icon size", nil, 20, 64, 2, DG, "size", nil, Px)
+  W.Buttons(p, { { "Show samples", function() B.Danger:Test() end, 130, "Four sample casts around you." } })
+  W.Card(p, "Danger on the ground", { text = "Red circles under enemy traps and ground spells in battlegrounds. Needs DucielPerf." })
+  Chk(p, "Traps", "Red: laid by an enemy. Orange: nobody was seen laying it, so it could be your team's.", DG, "traps", Clear)
+  Chk(p, "Ground spells", "Blizzard, Rain of Fire, Volley and others cast by enemies.", DG, "ground", Clear)
+end
+
+-- One card per place, built from Speech.lua's lists.
+local CALL_TIP = {
+  cap = "While the enemy is still opening the flag (10 seconds), if your game can see them.",
+  inc = "Together with the guard alert of the INC calls page.",
+  stealth = "As far away as the Stealth page says.",
+  close = "A stealthed enemy you can see within 20 yards, every few seconds.",
+  team = "Teammates with OctoBG tell yours where they saw one, up to 60 yards from you.",
+  cc = "Needs \"Show casts at me\" on the Danger warnings page.",
+  big = "Needs \"Show casts at me\" on, and \"Only crowd control\" off, on the Danger warnings page.",
+  kos = "Players on your Kill On Sight list, when Spy detection finds them.",
+}
+BUILD.voice = function(p)
+  local SP = B.Speech
+  local function SPK() return B.db.speech end
+  W.Heading(p, "Voice", { on = On(SPK, "enabled", nil, "All spoken alerts on or off."),
+    text = "A Windows voice says what happens. Only you hear it. Needs ClassicAPI. Hover a call to see what it says." })
+  W.Card(p, "The voice")
+  Sld(p, "Volume", nil, 0, 100, 5, SPK, "volume", nil, Pct100)
+  Sld(p, "Speed", "0 = the voice's normal speed.", -5, 8, 1, SPK, "rate")
+  W.Buttons(p, { { "Try it", function() B.Speech:Test() end, 90, "Says a sample line." },
+    { "Next voice", function() B.Speech:NextVoice() end, 110, "The next voice installed in Windows." } })
+  W.Live(p, function() return "Voice: " .. (B.Speech:VoiceName() or "|cffff5555none found|r") end, 1)
+  for i = 1, table.getn(SP.PLACES) do
+    local place = SP.PLACES[i][1]
+    local function Say() return B.db.speech.say[place] end
+    W.Card(p, SP.PLACES[i][2], place == "TG" and { text = "Not tried in Thorn Gorge yet: calls about bases may stay silent there." } or nil)
+    for j = 1, table.getn(SP.CALLS) do
+      local c = SP.CALLS[j]
+      if c[4][place] then
+        Chk(p, c[2], "Says \"" .. c[3] .. "\"." .. (CALL_TIP[c[1]] and ("\n" .. CALL_TIP[c[1]]) or ""), Say, c[1])
+      end
+    end
+    W.Buttons(p, { { "All on", function() SP:SetAll(place, true) B.Options:Refresh() end, 70 },
+      { "All off", function() SP:SetAll(place, false) B.Options:Refresh() end, 70 },
+      { "Copy to the others", function() SP:CopyFrom(place) B.Options:Refresh() end, 130,
+        "The other places get the same choices, for the calls they have too." } })
+  end
+end
+
+BUILD.scene = function(p)
+  local function SC() return B.db.scene end
+  local function Again() B.Scene3D:Restyle() end
+  W.Card(p, "3D battlefield", { text = "A trial: the real ground and buildings in a window, with the players your game can see. It costs frame rate while open. Needs ClassicAPI." })
+  W.Buttons(p, { { "Open / close", function() B.Scene3D:Toggle() end, 120, "The same as /obg 3d. Drag to turn, wheel to zoom, click a player to target and follow them, right-click to come back." },
+    { "Full screen", function() if B.Scene3D.open or B.Scene3D:Open() then B.Scene3D:Big(not B.Scene3D.big) end end, 110, "Escape makes it small again." },
+    { "Free flight", function() if B.Scene3D.open or B.Scene3D:Open() then B.Scene3D:Fly(not B.Scene3D.fly) end end, 100,
+      "Click the picture to steer, click anywhere else or press Escape to let go. It steers like your character, with your own movement keys: drag to look, both buttons = forward, jump = up, sit = down. Shift faster, wheel = speed. Me brings you back." } })
+  local modes = {}
+  for i = 1, table.getn(B.Watch.MODES) do modes[i] = { B.Watch.MODES[i][1], B.Watch.MODES[i][2] } end
+  W.Dropdown(p, "Camera watches", "What the camera follows by itself. The same as the Watch button in the window, where hovering a mode explains it.", modes,
+    function() return B.Watch:Mode() end, function(v) B.Watch:Set(v) end)
+  Sld(p, "Mouse turning speed", "How fast the view turns when you drag.", 0.3, 3, 0.1, SC, "look", nil, function(v) return string.format("%.1fx", v) end)
+  Chk(p, "Follow me", "Off: the view stays where it is until you click a player.", SC, "follow")
+  Chk(p, "Follow my target", "The view goes to any player you target: raid frames, enemy list, Tab. Off: only players you click in the window.", SC, "target")
+  Chk(p, "Names", "Names over the players, in class colours.", SC, "names")
+  Chk(p, "Player list by place", "How many of each side are at every place, and where each player is. Every row keeps its spot. Click a player to follow them, a place to light up who is there.", SC, "list")
+  Chk(p, "Names under their place", "The names stand under the place they are at, so they move when the players do: every 3 seconds at most, and never while your mouse is over the list. Off: every name keeps its row.", SC, "group",
+    function() B.Field:Regroup() end)
+  Chk(p, "Casts and melee swings", "Players cast, shoot and swing in the window as they do in the game.", SC, "casts")
+  Chk(p, "Flags", "Warsong Gulch: the flags at their bases and where they fall.", SC, "flags")
+  Chk(p, "Ground spells and traps", "Needs DucielPerf.", SC, "spells", Again)
+  Chk(p, "Real spell effects", "Falling ice, burning ground. Off: only their circles. Turn it off if you hear spells twice.", SC, "effects", Again)
+  Chk(p, "Always daylight", "Off: the light of the time of day.", SC, "day", Again)
+  Sld(p, "Player size", "Bigger players are easier to see from far away.", 1, 5, 0.5, SC, "size", Again)
+  Sld(p, "View distance", "Less is faster.", 100, 600, 50, SC, "far", nil, Yd)
+  Sld(p, "Width", "Or drag the window's bottom right corner.", 320, 1600, 20, SC, "width", Again, Px)
+  Sld(p, "Height", "Or drag the window's bottom right corner.", 200, 1000, 20, SC, "height", Again, Px)
+end
+
+local sceneBase = BUILD.scene
+BUILD.scene = function(p)
+  sceneBase(p)
+  local function RP() return B.db.replay end
+  W.Card(p, "Match replay", { text = "Battlegrounds are recorded while you play and can be watched again in the 3D window: everybody your game could see, with their casts, the flags and the score." })
+  Chk(p, "Record battlegrounds", nil, RP, "record", function() if not B.db.replay.record then B.Replay:Finish() end end)
+  Sld(p, "Matches kept", "The oldest is dropped when a new match starts. About 0.3 MB for a 10-minute match, 5 MB at most for a very long one.", 1, 10, 1, RP, "keep")
+  W.Buttons(p, { { "Play newest", function() B.Replay:Play(1) end, 100, "The same as /obg replay." },
+    { "2nd", function() B.Replay:Play(2) end, 44 }, { "3rd", function() B.Replay:Play(3) end, 44 } })
+  W.Live(p, function()
+    local l = B.Replay:List()
+    return l[1] and table.concat(l, "\n", 1, math.min(5, table.getn(l))) or "Nothing recorded yet."
+  end, 5)
 end
 
 BUILD.timers = function(p)
@@ -455,6 +587,7 @@ BUILD.hud = function(p)
   W.Card(p, "What it shows", { text = "Pick what the radar draws." })
   Chk(p, "Turn with me", "On: up is the way you are facing. Off: north is always up, like the map.", H, "rotate")
   Chk(p, "Arrows for runners", "A running enemy's triangle points the way they are going.", H, "heading")
+  Chk(p, "Show where they look", "An enemy standing still points the way they are facing. Needs ClassicAPI.", H, "looking")
   Chk(p, "Far enemies on the edge", "Enemies further away than the radar reaches show as small marks on its rim.", H, "edge")
   Chk(p, "My group", "Your teammates as small dots.", H, "friends")
   Chk(p, "Can't-be-hurt rings", "A gold ring while an enemy is in Ice Block, Divine Shield or a similar shield (radar and map).", H, "immune")
@@ -933,6 +1066,76 @@ BUILD.general = function(p)
   })
 end
 
+BUILD.totems = function(p)
+  local TT = B.Totems
+  local function T() return B.db.totems end
+  local function Re() TT:Changed() end
+  W.Heading(p, "Totem killer", {
+    on = On(T, "enabled", Re, "Show a button for each enemy totem in range."),
+    text = "A button pops up for each enemy totem near you. One click targets it and attacks it your way.",
+    about = "The most important totem comes first (Grounding, Tremor, Mana Tide, Windfury...), with how far away it is.\n\n"
+      .. "Click a button: target that totem and attack it the way you picked below. When it dies you get your old target back.\n"
+      .. "Right-click: only target it. Shift + right-click: never show that kind of totem again.\n\n"
+      .. "Works everywhere - battlegrounds, arenas, duels, the open world. Move and resize the buttons with Move frames.\n"
+      .. "/obg totem does the same as the key (for a macro)." })
+  W.Live(p, function()
+    if not B.env.superwow then return "|cffff7a3aNeeds SuperWoW|r - without it the game can't tell an addon what is a totem." end
+    local n = table.getn(TT.list)
+    if TT.list[1] and TT.list[1].fake then n = 0 end
+    return "|cff55ff55Ready|r - enemy totems in range right now: " .. n
+  end)
+  W.Card(p, "When they show", { text = "How near a totem must be, and how many buttons you get." })
+  Sld(p, "Range", "Totems further away than this get no button. 5 = only the ones next to you, 30 = wand and spell range, 40+ = hunters.",
+    5, 60, 1, T, "range", Re, function(v) return v .. " yd" end)
+  Sld(p, "Buttons at most", "With more totems in range than this, only the first ones show.", 1, 5, 1, T, "count", Re)
+  Drop(p, "Order", "Which totem gets the first button (and the key).", TT.ORDERS, T, "order", Re)
+  Chk(p, "Only ones I can see", "Skip totems behind a wall or pillar.", T, "sight", Re)
+  Chk(p, "Names under the buttons", "\"Grounding\", \"Tremor\"... under each icon.", T, "names", Re)
+  Chk(p, "Sound when one appears", "A short sound when a new enemy totem comes into range.", T, "sound")
+  W.Card(p, "What a click does", { text = "Pick how you kill totems. Most have 5 health: one hit of anything does it." })
+  Drop(p, "On click", "Best for my class: hunters Auto Shot (melee when it's right next to you), wand users their wand, everyone else a melee attack.\n"
+    .. "A spell I pick: cast straight at the totem, your target doesn't change.", TT.ACTIONS, T, "action", Re)
+  W.Edit(p, "Spell", "Only for \"A spell I pick\". The spell's exact name, for example Fire Blast, Moonfire or Earth Shock(Rank 1).",
+    function() return B.db.totems.spell or "" end, function(v) B.db.totems.spell = v or "" end)
+  Chk(p, "Send my pet too", "Hunters and warlocks: your pet attacks the totem as well.", T, "pet")
+  Chk(p, "Old target back afterwards", "When the totem dies, target whoever you had before.", T, "back")
+  Chk(p, "Go on to the next totem", "When one dies, start on the next one in range by itself - and keep going until "
+    .. "none is left, new ones he drops too. Then your old target comes back.\nTargeting someone else yourself stops it.", T, "chain")
+  W.KeyBind(p, "Key", "Attacks the first totem without clicking its button.", "OCTOBG_TOTEM")
+  W.Card(p, "My own kill order", { folded = true,
+    text = "Pick which totems die first: 1st, then 2nd... Totems not in the list come after, in the usual order." })
+  local labels = { "1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th" }
+  for i = 1, TT.SLOTS do
+    local slot = i
+    W.Dropdown(p, labels[slot], "Picking a totem here switches \"Order\" to \"My own order\".", TT.KIND_OPTIONS,
+      function() return B.db.totems.mine[slot] or "" end, function(v) TT:SetMine(slot, v) end)
+  end
+  Chk(p, "Only totems in my list", "No button (and no attack) for any totem that isn't in the list above.", T, "onlyMine", Re)
+  W.Buttons(p, {
+    { "Fill with the usual order", function()
+      TT:FillMine()
+      B.db.totems.order = "mine"
+      B.Options:Refresh()
+    end, 170, "Grounding, Tremor, Mana Tide, Windfury... as a start to change." },
+    { "Empty the list", function()
+      TT:FillMine(true)
+      B.Options:Refresh()
+    end, 120, "Clears every place." },
+  })
+  W.Card(p, "Hidden kinds", { folded = true, text = "Kinds of totem you hid with Shift + right-click." })
+  W.Live(p, function()
+    local names = {}
+    for k in pairs(B.db.totems.ignore) do table.insert(names, k) end
+    table.sort(names)
+    if not names[1] then return "None hidden." end
+    return "Hidden: " .. table.concat(names, ", ")
+  end)
+  W.Buttons(p, { { "Show every kind again", function()
+    B.db.totems.ignore = {}
+    Re()
+  end, 170, "Brings back every kind of totem you hid." } })
+end
+
 BUILD.interact = function(p)
   local IN = B.Interact
   W.Heading(p, "Interact key", {
@@ -1236,6 +1439,9 @@ O.SECTIONS = {
   { nil, "Battlegrounds" },
   { "map", "Enemy map" },
   { "flags", "Flag carriers" },
+  { "danger", "Danger warnings" },
+  { "voice", "Voice" },
+  { "scene", "3D battlefield" },
   { "timers", "Timers" },
   { "inc", "INC calls" },
   { "sync", "Team sync" },
@@ -1244,6 +1450,7 @@ O.SECTIONS = {
   { "hud", "Radar HUD" },
   { "stealth", "Stealth" },
   { "focus", "Focus and keep target" },
+  { "totems", "Totem killer" },
   { nil, "World PvP" },
   { "world", "Detection" },
   { "kos", "Kill On Sight" },

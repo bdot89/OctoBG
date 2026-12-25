@@ -260,7 +260,7 @@ end
 
 -- The minimap's player arrow is an unnamed Model child of Minimap whose
 -- GetFacing() is the player's facing in radians (pfQuest and TabTarget read
--- it the same way). ClassicAPI may provide GetPlayerFacing instead.
+-- it the same way). ClassicAPI's GetPlayerFacing is used when it is there.
 local arrow
 local function FindArrow()
   local kids = { Minimap:GetChildren() }
@@ -286,10 +286,17 @@ function M:RawFacing()
   return nil
 end
 
+-- ClassicAPI documents its angle (0 = north, growing towards west), so nothing
+-- has to be learned; only the arrow's own angle needs the learned sign.
+function M:FacingKnown()
+  return B.env.classicapi and GetPlayerFacing and true or false
+end
+
 -- Facing in world terms: 0 = north, increasing towards west.
 function M:Facing()
   local f = self:RawFacing()
   if not f then return nil end
+  if self:FacingKnown() then return f end
   if B.db.facingSign == -1 then return -f end
   return f
 end
@@ -322,7 +329,7 @@ local function AngleDiff(a, b)
 end
 
 function M:CalibrationDone()
-  return B.db.facingSign ~= 0 and B.db.swapXY ~= nil
+  return (B.db.facingSign ~= 0 or self:FacingKnown()) and B.db.swapXY ~= nil
 end
 
 function M:ResetCalibration()

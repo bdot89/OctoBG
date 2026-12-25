@@ -250,6 +250,7 @@ function F:Update(c, now, px, py)
     if pct > 0 and pct <= B.db.flags.lowHp and not c.lowWarned then
       c.lowWarned = true
       U.Alert("EFC " .. c.name .. " at " .. math.floor(pct) .. "%", 1, 0.3, 0.2, true)
+      B.Speech:Say("efclow", "Enemy carrier is low")
     elseif pct > B.db.flags.lowHp + 15 then
       c.lowWarned = nil
     end

@@ -14,11 +14,7 @@ B:On("UNIT_CASTEVENT", function(ev, caster, target, kind, spellID, ms)
   if not caster or not B.db then return end
   if kind == "START" or kind == "CHANNEL" then
     if not ms or ms <= 0 or not UnitCanAttack("player", caster) then return end
-    local name, icon
-    if SpellInfo then
-      local n, _, t = SpellInfo(spellID)
-      name, icon = n, t
-    end
+    local name, _, icon = U.SpellInfo(spellID)
     local c = CS.db[caster]
     if not c then
       c = {}
@@ -33,6 +29,45 @@ B:On("UNIT_CASTEVENT", function(ev, caster, target, kind, spellID, ms)
   elseif kind == "FAIL" then
     CS.db[caster] = nil
   end
+end)
+
+-- Without SuperWoW nobody sends UNIT_CASTEVENT: nampower's spell events are
+-- passed on in its shape, so casts, cooldowns, DR and marks work the same.
+-- Registered only then (nampower sends an event only when someone wants it).
+local NONE = "0x0000000000000000"
+local chan = {}      -- caster -> the channel just passed on (its SPELL_GO is the same cast)
+local function Start(ev, item, spell, caster, target, flags, castTime, duration)
+  if B.env.superwow then return end
+  if target == NONE then target = nil end
+  if castTime and castTime > 0 then
+    B:Fire("UNIT_CASTEVENT", caster, target, "START", spell, castTime)
+  elseif duration and duration > 0 and caster then
+    chan[caster] = spell
+    B:Fire("UNIT_CASTEVENT", caster, target, "CHANNEL", spell, duration)
+  end
+end
+local function Go(ev, item, spell, caster, target)
+  if not caster or B.env.superwow then return end
+  local same = chan[caster] == spell
+  chan[caster] = nil
+  if same then return end
+  if target == NONE then target = nil end
+  B:Fire("UNIT_CASTEVENT", caster, target, "CAST", spell, 0)
+end
+
+local bridged = false
+B:On("OBG_CLIENT", function()
+  if bridged or B.env.superwow or not B.env.nampower then return end
+  bridged = true
+  B:On("SPELL_START_SELF", Start)
+  B:On("SPELL_START_OTHER", Start)
+  B:On("SPELL_GO_SELF", Go)
+  B:On("SPELL_GO_OTHER", Go)
+  B:On("SPELL_FAILED_OTHER", function(ev, caster, spell)
+    if not caster or B.env.superwow then return end
+    chan[caster] = nil
+    B:Fire("UNIT_CASTEVENT", caster, nil, "FAIL", spell, 0)
+  end)
 end)
 
 -- spell, icon, progress 0..1, seconds left, channel - or nil
@@ -56,7 +91,7 @@ B:Every(5, function()
   end
 end)
 
-B:On("OBG_ZONE", function() CS.db = {} end)
+B:On("OBG_ZONE", function() CS.db, chan = {}, {} end)
 
 -- Sample casts for layout mode (the tracker's sample enemies)
 B:On("OBG_LAYOUT", function(ev, on)

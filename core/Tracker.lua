@@ -231,6 +231,14 @@ function T.Moving(u, now)
   return u.head and u.headAt and now - u.headAt < 1.2
 end
 
+-- The angle an enemy's marker turns to, and whether they run: running = where
+-- they run (heading on), standing = where they look (looking on, ClassicAPI).
+function T.Turn(u, now, db)
+  if db.heading and T.Moving(u, now) then return u.head, true end
+  if db.looking and u.face then return u.face, false end
+  return nil, false
+end
+
 -- Living enemies with a known position within r yards of a world point,
 -- position at most maxAge seconds old.
 function T:CountNear(x, y, r, maxAge)
@@ -381,14 +389,19 @@ end, true)
 
 -- Spy switched these nampower events on; OctoBG needs the same ones.
 local NP_CVARS = { "NP_EnableSpellStartEvents", "NP_EnableSpellGoEvents", "NP_EnableAutoAttackEvents", "NP_EnableAuraCastEvents" }
-local cvarsDone = false
-B:On("PLAYER_ENTERING_WORLD", function()
-  if cvarsDone or not GetNampowerVersion then return end
-  cvarsDone = true
+function T.EventCVars()
+  -- since 4.5 registering an event switches it on; 5.x keeps these names without any effect
+  if B:NampowerAtLeast(4, 5) then return end
   for i = 1, table.getn(NP_CVARS) do
     local ok, v = pcall(GetCVar, NP_CVARS[i])
     if ok and v ~= nil and v ~= "1" then pcall(SetCVar, NP_CVARS[i], "1") end
   end
+end
+local cvarsDone = false
+B:On("PLAYER_ENTERING_WORLD", function()
+  if cvarsDone or not GetNampowerVersion then return end
+  cvarsDone = true
+  T.EventCVars()
 end)
 
 -- ---------------------------------------------------------------- stealth
@@ -428,7 +441,7 @@ function T:Stealthed(guid, spell)
   if not u then return end
   local now = GetTime()
   if not B.db.stealth.enabled then
-    if now - (alertedAt[guid] or 0) > 10 and B.Nearby and B.Nearby:StealthAlert(u, self.STEALTH[spell], U.Distance(guid)) then
+    if now - (alertedAt[guid] or 0) > 10 and B.Nearby and B.Nearby:StealthAlert(u, self.STEALTH[spell], U.Distance(guid), guid) then
       if nalerted >= 100 then alertedAt, nalerted = {}, 0 end
       if not alertedAt[guid] then nalerted = nalerted + 1 end
       alertedAt[guid] = now
@@ -454,7 +467,7 @@ function T:Stealthed(guid, spell)
   m.teamBy = nil
   if B.Sync then B.Sync:Stealth(guid, m, spell) end
   -- one stealth alert for battlegrounds and world PvP (Nearby.lua decides)
-  if now - (m.alertAt or 0) > 10 and B.Nearby and B.Nearby:StealthAlert(u, m.kind, U.Distance(guid)) then
+  if now - (m.alertAt or 0) > 10 and B.Nearby and B.Nearby:StealthAlert(u, m.kind, U.Distance(guid), guid) then
     m.alertAt = now
   end
 end
@@ -474,12 +487,16 @@ function T:TeamStealth(guid, x, y, spell, sender)
   local u = self.units[guid]
   m.name, m.class, m.kind = u and u.name or m.name, u and u.class or m.class, self.STEALTH[spell]
   m.x, m.y, m.at, m.lastSeen, m.teamBy = x, y, now, now, sender
+  if u and B.Nearby then B.Nearby:StealthTeam(u, x, y) end
 end
 
 -- Vanish's own aura ends while its stealth goes on, so only the stealth
 -- auras clear the mark.
 function T:Unstealthed(guid, spell)
-  if self.STEALTH[spell] ~= "Vanish" then self:DropStealth(guid) end
+  if self.STEALTH[spell] == "Vanish" then return end
+  self:DropStealth(guid)
+  local u = self.units[guid]
+  if u then u.outAt = GetTime() end       -- the 3D camera goes there (Watch.lua)
 end
 
 -- Yards the stealthed enemy may have moved since last seen.
@@ -566,8 +583,17 @@ end)
 
 -- Nameplates (nampower: frame:GetName(1) is the plate's GUID), the group's
 -- targets, and the enemy tables of Spy and EnemyCooldowns.
+local plates = {}   -- ClassicAPI fills this same table each time
 function T:Harvest()
-  if B.env.nampower then
+  local got
+  if B.env.classicapi and C_NamePlate and C_NamePlate.GetNamePlateGUIDs then
+    local ok, list = pcall(C_NamePlate.GetNamePlateGUIDs, plates)
+    if ok and type(list) == "table" then
+      got = true
+      for i = 1, table.getn(list) do self:Consider(list[i]) end
+    end
+  end
+  if not got and B.env.nampower then
     local kids = { WorldFrame:GetChildren() }
     for i = 1, table.getn(kids) do
       local ok, g = pcall(kids[i].GetName, kids[i], 1)
@@ -625,11 +651,13 @@ function T:Scan()
         self:Heading(u, x, y, now)
         u.x, u.y, u.z, u.posAt = x, y, z, now
       end
+      u.face = U.UnitFacing(guid)   -- which way they look (standing too)
       u.dist = U.Distance(guid)
       if u.dist then
         u.lastDist = u.dist
         if u.dist > self.reach then self.reach = u.dist end
       end
+      if u.stealthAura and B.Nearby then B.Nearby:StealthClose(u, u.dist) end
       local m = self.stealth[guid]
       if m then
         m.x, m.y, m.lastSeen = u.x or m.x, u.y or m.y, now
@@ -675,6 +703,7 @@ function T:Scan()
       u.visible = nil
       u.dist = nil
       u.los = nil
+      u.face = nil
       -- a teammate sees them: distance from their report (Sync.lua)
       if u.teamAt and now - u.teamAt < self.TEAM_FRESH and u.x and px then
         u.dist = B.Map.Dist(px, py, u.x, u.y)

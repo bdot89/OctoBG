@@ -701,9 +701,9 @@ function TM:PaintFoe(o, f, u, x, y, edge, a, now, tg)
   local r, g, b = U.ClassColor(u.class)
   local s = edge and self.triS * 0.65 or self.triS
   o.s = s
-  local moving = db.heading and B.Tracker.Moving(u, now)
+  local turn, moving = B.Tracker.Turn(u, now, db)
   o.tri:SetTexture(U.MEDIA .. (moving and "dart" or "tri"))
-  if moving then U.Rotate(o.tri, u.head) else o.tri:SetTexCoord(0, 1, 0, 1) end
+  if turn then U.Rotate(o.tri, turn) else o.tri:SetTexCoord(0, 1, 0, 1) end
   Size(o.tri, moving and s * 1.1 or s)
   o.tri:SetVertexColor(r, g, b, a)
   Place(o.tri, f, x, y)
@@ -713,7 +713,7 @@ function TM:PaintFoe(o, f, u, x, y, edge, a, now, tg)
   if isTarget or kos then
     -- a rim: the marker's own shape (and turn) behind it, 40 % bigger
     o.ring:SetTexture(U.MEDIA .. (moving and "dart" or "tri"))
-    if moving then U.Rotate(o.ring, u.head) else o.ring:SetTexCoord(0, 1, 0, 1) end
+    if turn then U.Rotate(o.ring, turn) else o.ring:SetTexCoord(0, 1, 0, 1) end
     if isTarget then o.ring:SetVertexColor(1, 1, 1, a) else o.ring:SetVertexColor(1, 0.15, 0.15, a) end
     Size(o.ring, (moving and s * 1.1 or s) * 1.45)
     Place(o.ring, f, x, y)
@@ -1066,7 +1066,7 @@ function TM:Update()
   if not B.env.position then
     -- without SuperWoW there are no enemy positions: say why the map is empty
     -- (shown even with the count switched off)
-    self.count:SetText("|cffff7a3ano enemy positions: start WoW with SuperWoW|r"
+    self.count:SetText("|cffff7a3ano enemy positions: start WoW with SuperWoW or ClassicAPI|r"
       .. ((ne > 0) and (" |cff73bfff(" .. ne .. " via team)|r") or ""))
   elseif db.count then
     if ne > 0 then

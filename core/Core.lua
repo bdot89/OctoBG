@@ -51,6 +51,7 @@ BINDING_NAME_OCTOBG_IGNORE = "Ignore: add / remove your target"
 BINDING_NAME_OCTOBG_NEARBY = "Post the nearby enemy count"
 BINDING_NAME_OCTOBG_INTERACT = "Interact: nearest NPC or object (returns / picks up a flag)"
 BINDING_NAME_OCTOBG_AVMODE = "AV mode on / off (nameplates for enemy players only)"
+BINDING_NAME_OCTOBG_TOTEM = "Attack the most important enemy totem in range"
 BINDING_NAME_OCTOBG_SCOREBOARD = "Scoreboard (damage, healing, kills: this game or the last)"
 
 B.DEFAULTS = {
@@ -63,7 +64,7 @@ B.DEFAULTS = {
   timers = { enabled = true, spirit = true, big = true, predict = true },
   inc = { enabled = true, radius = 50, alert = true, autoPost = false, autoAsked = false },
   hud = { enabled = true, rotate = true, range = 45, size = 240, alpha = 0.9, names = 3,
-          friends = true, edge = true, world = false, immune = true, heading = true },
+          friends = true, edge = true, world = false, immune = true, heading = true, looking = false },
   -- the enemy list (Roster.lua) is also Spy's Nearby window: world = shown in
   -- the open world, sortWorld / sortBG = range | name | class | time
   list = { enabled = true, rows = 15, roster = true, casts = true, targeted = true, world = true,
@@ -72,7 +73,7 @@ B.DEFAULTS = {
            tipNear = true, tipAnchor = "ANCHOR_LEFT", distance = true, rate = 4, feedback = true, mode = 1 },
   -- the enemy map; names: none | marked (target, Kill On Sight) | all
   map = { enabled = true, width = 260, enemies = true, dim = 0.3, explore = true, bases = true, worldKey = "game", bigWidth = 720, world = false, zoom = 1, zoomWorld = 3, names = "marked",
-          mouse = true, heading = true, count = true, height = "on", heightStep = 10,
+          mouse = true, heading = true, looking = false, count = true, height = "on", heightStep = 10,
           heightWho = "both", heightStyle = "bars", heightPlace = "side", heightUp = { 1, 1, 1 }, heightDown = { 1, 1, 1 },
           heightBox = true, heightBoxAt = "BOTTOMLEFT",
           border = "thin", borderColor = { 0.22, 0.22, 0.25 }, plaque = false },
@@ -151,8 +152,8 @@ frame:SetScript("OnEvent", function()
 end)
 
 -- Internal messages use the same bus; their names start with OBG_.
-function B:Fire(msg, a1, a2, a3, a4)
-  Dispatch(msg, a1, a2, a3, a4)
+function B:Fire(msg, a1, a2, a3, a4, a5)
+  Dispatch(msg, a1, a2, a3, a4, a5)
 end
 
 function B:SetActive(on)
@@ -240,18 +241,57 @@ local function Merge(dst, src)
 end
 B.MergeDefaults = Merge
 
+-- Which DLLs run, and their versions where they tell them (B.env.ver).
 local detected = false
+
+-- UnitXP_SP3 overloads UnitXP. The game's own UnitXP answers every call with
+-- your experience (a number), so only what the DLL alone knows counts: its
+-- build time, or a true / false for "inSight". (Until Dec 2026 any number
+-- counted, and without the DLL distances were your experience.)
+local function HasSP3()
+  if type(UnitXP) ~= "function" then return false end
+  local ok, v = pcall(UnitXP, "version", "coffTimeDateStamp")
+  if ok and type(v) == "number" and v > 1000000000 then return true end
+  ok, v = pcall(UnitXP, "inSight", "player", "player")
+  return ok and type(v) == "boolean"
+end
+
+-- nampower's version is at least major.minor (its events need no CVars from 4.5 on).
+function B:NampowerAtLeast(major, minor)
+  if not GetNampowerVersion then return false end
+  local ok, a, b = pcall(GetNampowerVersion)
+  a, b = ok and tonumber(a) or 0, ok and tonumber(b) or 0
+  return a > major or (a == major and b >= minor)
+end
+
 local function Detect()
   local e = B.env
   e.superwow = (SUPERWOW_VERSION or (SetAutoloot and SpellInfo)) and true or false
-  e.position = (e.superwow and UnitPosition) and true or false
   e.nampower = GetNampowerVersion and true or false
-  -- UnitXP_SP3 overloads UnitXP; the feature test needs "player" in the world.
-  local ok, v = pcall(UnitXP, "distanceBetween", "player", "player")
-  e.unitxp = (ok and type(v) == "number") and true or false
+  e.unitxp = HasSP3()
   -- ClassicAPI (newer WoW API for 1.12; detected the way WhoDidIt does)
   e.classicapi = (CLASSIC_API_VERSION ~= nil or ClassicAPI ~= nil) and true or false
+  -- UnitPosition comes with SuperWoW and with ClassicAPI; the plain client has none
+  e.position = ((e.superwow or e.classicapi) and UnitPosition) and true or false
+  e.duciel = DP_UnitWorldPosition and true or false    -- DucielPerf's world drawing / scanning
+  e.helpers = SetUnitBlip and true or false            -- VanillaHelpers
+  local ver = {}
+  e.ver = ver
+  if SUPERWOW_VERSION then ver.superwow = tostring(SUPERWOW_VERSION) end
+  if e.nampower then
+    local ok, a, b, c = pcall(GetNampowerVersion)
+    if ok and a then ver.nampower = tostring(a) .. "." .. tostring(b or 0) .. "." .. tostring(c or 0) end
+  end
+  -- 12502 = 1.25.2
+  local n = tonumber(CLASSIC_API_VERSION)
+  if n and n >= 10000 then
+    ver.classicapi = math.floor(n / 10000) .. "." .. math.floor(math.mod(n, 10000) / 100) .. "." .. math.mod(n, 100)
+  elseif CLASSIC_API_VERSION then
+    ver.classicapi = tostring(CLASSIC_API_VERSION)
+  end
+  B:Fire("OBG_CLIENT")
 end
+B.DetectClient = Detect
 
 -- Settings saved by older versions, moved once (db.ver).
 local function Migrate(db)
@@ -285,13 +325,13 @@ B:On("PLAYER_ENTERING_WORLD", function()
   if not detected then
     detected = true
     Detect()
-    -- Enemy positions come only from SuperWoW's UnitPosition: without it the
-    -- map and radar can't draw enemies (distances still work with UnitXP).
+    -- Enemy positions come from UnitPosition (SuperWoW or ClassicAPI): without it
+    -- the map and radar can't draw enemies (distances still work with UnitXP).
     -- Said once per login, because nothing else explains an empty map (a
     -- friend with the same OctoBG zip but no SuperWoW, 19 Oct 2026).
     if not B.env.position then
-      B:Print("|cffff7a3aSuperWoW isn't running|r - the enemy map and radar can't show enemies (only ones "
-        .. "teammates' OctoBG shares). Start WoW with SuperWoW to see them. /obg status shows what's running.")
+      B:Print("|cffff7a3aNeither SuperWoW nor ClassicAPI is running|r - the enemy map and radar can't show enemies "
+        .. "(only ones teammates' OctoBG shares). Start WoW with one of them to see enemies. /obg status shows what's running.")
     end
   end
   B.home = UnitFactionGroup("player")

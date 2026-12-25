@@ -297,7 +297,7 @@ function GetWorldStateUIInfo(i) local s = (Mock.states or {})[i] if s then retur
 function GetBattlefieldWinner() return Mock.winner end
 function GetBattlefieldInstanceRunTime() return Mock.runtime or 0 end
 function GetNumBattlefieldStats() return 0 end
-function GetNampowerVersion() return 3, 1, 0 end
+function GetNampowerVersion() return 5, 0, 2 end
 SUPERWOW_VERSION = "1.5"
 function SpellInfo(id) return "Spell" .. tostring(id), "", "Interface\\Icons\\Spell" end
 function GetSpellIdCooldown() return 0 end
@@ -365,6 +365,12 @@ end
 function UnitHealthMax(u) return 100 end
 function UnitIsDeadOrGhost(u) local e = E(u) return e and e.hp == 0 end
 function UnitIsGhost(u) return false end
+function UnitIsDead(u) local e = E(u) return e and e.hp == 0 end
+function UnitCreatureType(u) local e = E(u) return e and (e.ctype or "Humanoid") end
+Mock.attackCalls, Mock.petAttacks = 0, 0
+function AttackTarget() Mock.attackCalls = Mock.attackCalls + 1 end
+function PetAttack() Mock.petAttacks = Mock.petAttacks + 1 end
+function HasWandEquipped() return Mock.wand end
 function UnitIsUnit(a, b) return a == b end
 function GetUnitField(g, key)
   local e = Mock.units[g]

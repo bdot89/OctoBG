@@ -60,6 +60,11 @@ L.INFO = {
                return B.db.cd.alpha
              end },
   focus = { page = "focus", on = function() return B.db.focus.strip end, set = function(v) B.db.focus.strip = v end },
+  totems = { page = "totems", on = function() return B.db.totems.enabled end,
+             set = function(v)
+               B.db.totems.enabled = v
+               if B.Totems then B.Totems:Changed() end
+             end },
   score = { page = "score", on = function() return B.db.bgscore.enabled end,
             set = function(v) B.db.bgscore.enabled = v end },
   avbutton = { page = "tidy", on = function() return B.db.avmode.button end,
