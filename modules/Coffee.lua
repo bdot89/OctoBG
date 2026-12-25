@@ -79,10 +79,52 @@ function Coffee:BuildBox(f, anchor)
   self.box = box
 end
 
+-- What the mouse-over says: text, size, colour. An own panel, because the game's tooltip has one small size.
+Coffee.HOVER = {
+  { "Support our projects!", 22, 1, 0.87, 0 },
+  { "Support your future!", 18, 1, 1, 1 },
+  { "Highly active!", 15, 0.55, 0.9, 0.55 },
+  { "Fast response to requests!", 15, 0.55, 0.9, 0.55 },
+  { "Even faster bug fixing!", 15, 0.55, 0.9, 0.55 },
+  { "Look at our page for future projects!", 15, 1, 0.87, 0 },
+  { "OctoBG is free and stays free.", 12, 0.75, 0.77, 0.82 },
+  { "Click if you would like to support it.", 12, 0.75, 0.77, 0.82 },
+}
+
+function Coffee:BuildHover(f, anchor)
+  local h = CreateFrame("Frame", nil, f)
+  h:SetFrameStrata("TOOLTIP")
+  h:SetPoint("TOPRIGHT", anchor, "BOTTOMRIGHT", 0, -6)
+  W.Flat(h, W.C.panel, 1, W.C.lineHi)
+  h:Hide()
+  local icon = h:CreateTexture(nil, "ARTWORK")
+  icon:SetTexture(self.ICON)
+  icon:SetWidth(56)
+  icon:SetHeight(56)
+  icon:SetPoint("TOPLEFT", h, "TOPLEFT", 14, -14)
+  h.lines = {}
+  local y, wide = -14, 0
+  for i = 1, table.getn(self.HOVER) do
+    local l = self.HOVER[i]
+    if i == 3 or i == 6 or i == 7 then y = y - 8 end
+    local fs = W.Font(h:CreateFontString(nil, "OVERLAY"), l[2], l[3], l[4], l[5])
+    fs:SetPoint("TOPLEFT", h, "TOPLEFT", (i <= 2) and 82 or 14, y)
+    fs:SetText(l[1])
+    local wd = (fs:GetStringWidth() or 0) + ((i <= 2) and 82 or 14)
+    if wd > wide then wide = wd end
+    y = y - l[2] - 7
+    if i == 2 and y > -76 then y = -76 end      -- below the icon
+    h.lines[i] = fs
+  end
+  h:SetWidth(math.max(330, wide + 14))
+  h:SetHeight(8 - y)
+  self.hover = h
+end
+
 function Coffee:Toggle()
   local box = self.box
   if box:IsShown() then box:Hide() return end
-  GameTooltip:Hide()
+  self.hover:Hide()
   box.said:SetText("Copy the link and open it in your browser.")
   box:Show()
 end
@@ -102,8 +144,11 @@ function Coffee:Attach(f, close)
   hl:SetAllPoints(b)
   hl:SetBlendMode("ADD")
   hl:SetAlpha(0.35)
-  W.Tip(b, "Buy me a coffee", "OctoBG is free and stays free. Click if you would like to support it.")
+  b:SetScript("OnEnter", function() if not Coffee.box:IsShown() then Coffee.hover:Show() end end)
+  b:SetScript("OnLeave", function() Coffee.hover:Hide() end)
+  b:SetScript("OnHide", function() Coffee.hover:Hide() end)
   b:SetScript("OnClick", function() Coffee:Toggle() end)
   self.button = b
   self:BuildBox(f, b)
+  self:BuildHover(f, b)
 end

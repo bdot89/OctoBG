@@ -2724,7 +2724,11 @@ do
   B.Options:Open("start")
   ok(CO.button and CO.button:IsShown() and not CO.box:IsShown(), "coffee button in the title row, its box closed")
   local function Click(b) this = b b:GetScript("OnClick")() end
+  this = CO.button
+  CO.button:GetScript("OnEnter")()
+  ok(CO.hover:IsShown() and CO.hover.lines[1]:GetText() == "Support our projects!" and table.getn(CO.hover.lines) == 8, "mouse-over: the big support panel")
   Click(CO.button)
+  ok(not CO.hover:IsShown(), "a click swaps it for the link box")
   ok(CO.box:IsShown() and CO.box.link:GetText() == "https://buymeacoffee.com/bdot89", "a click shows the link")
   local got
   CopyToClipboard = function(t) got = t return string.len(t) end
