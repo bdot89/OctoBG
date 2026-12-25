@@ -91,9 +91,10 @@ D.RACE_OK = { Human = 1, Orc = 1, Dwarf = 1, Tauren = 1, Troll = 1, NightElf = 1
 -- Fonts the enemy list and the combat text can use: the client's own (its
 -- archives hold only these four Latin ones), the ones Spy shipped, open-licence
 -- fonts copied from TWThreat / EPLTowers (OFL / Apache), and pfUI's freeware
--- fonts used from pfUI's own folder. D.Fonts() lists only those that load.
+-- fonts used from pfUI's own folder (UpsiUI's since its 2.0.0). D.Fonts() lists only those that load.
 local OCTO = "Interface\\AddOns\\OctoBG\\media\\fonts\\"
 local PFUI = "Interface\\AddOns\\pfUI\\fonts\\"
+local UPSI = "Interface\\AddOns\\UpsiUI\\fonts\\"
 D.FONTS = {
   { key = "Fonts\\FRIZQT__.TTF", label = "Friz Quadrata (game)" },
   { key = "Fonts\\ARIALN.TTF", label = "Arial Narrow (game)" },
@@ -114,6 +115,10 @@ D.FONTS = {
   { key = OCTO .. "LondrinaSolid.ttf", label = "Londrina Solid" },
   { key = OCTO .. "BalooBhaina.ttf", label = "Baloo Bhaina" },
   { key = OCTO .. "Sniglet.ttf", label = "Sniglet" },
+  { key = UPSI .. "DieDieDie.ttf", label = "Die Die Die (UpsiUI)" },
+  { key = UPSI .. "Continuum.ttf", label = "Continuum (UpsiUI)" },
+  { key = UPSI .. "Hooge.ttf", label = "Hooge (UpsiUI)" },
+  { key = UPSI .. "Homespun.ttf", label = "Homespun (UpsiUI)" },
   { key = PFUI .. "DieDieDie.ttf", label = "Die Die Die (pfUI)" },
   { key = PFUI .. "Continuum.ttf", label = "Continuum (pfUI)" },
   { key = PFUI .. "Hooge.ttf", label = "Hooge (pfUI)" },
@@ -157,6 +162,11 @@ end
 -- A font to draw with: path if it loads, else the fallback (or Friz Quadrata).
 function D.Font(path, fallback)
   if path and path ~= "" and D.FontOK(path) then return path end
+  -- (25 Dec 2026) picked from pfUI's folder, which is called UpsiUI now
+  if path and string.find(path, PFUI, 1, true) == 1 then
+    local moved = UPSI .. string.sub(path, string.len(PFUI) + 1)
+    if D.FontOK(moved) then return moved end
+  end
   if fallback and fallback ~= "" and D.FontOK(fallback) then return fallback end
   return "Fonts\\FRIZQT__.TTF"
 end

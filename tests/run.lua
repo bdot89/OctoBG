@@ -2768,6 +2768,19 @@ do
   end
 end
 
+-- (25 Dec 2026) pfUI's folder is called UpsiUI from 2.0.0 on: a font picked under the old name is found in the new one
+do
+  local D, was, path = B.SpyData, B.SpyData.FontOK, "Interface\\AddOns\\pfUI\\fonts\\Hooge.ttf"
+  D.FontOK = function(p) return not string.find(p, "\\pfUI\\", 1, true) end
+  ok(D.Font(path) == "Interface\\AddOns\\UpsiUI\\fonts\\Hooge.ttf", "font follows pfUI's folder to UpsiUI")
+  local n = 0
+  for _, f in ipairs(D.Fonts()) do if string.find(f.key, "UpsiUI", 1, true) then n = n + 1 end end
+  ok(n == 4, "UpsiUI's four fonts are in the menus")
+  D.FontOK = function(p) return not string.find(p, "\\UpsiUI\\", 1, true) end
+  ok(D.Font(path) == path, "an older pfUI keeps working")
+  D.FontOK = was
+end
+
 Mock.Fire("PLAYER_LEAVING_WORLD")
 Mock.Fire("PLAYER_LOGOUT")
 
